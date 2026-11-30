@@ -12,9 +12,15 @@ const EXISTING: ColumnDef[] = Array.from({ length: 10 }, (_, i) => ({
   required: false,
 }));
 
-function Harness(): JSX.Element {
+const SAVED_KEYS = new Set(EXISTING.map((c) => c.key));
+
+function Harness({ onColumns }: { readonly onColumns?: (c: ColumnDef[]) => void }): JSX.Element {
   const [columns, setColumns] = useState<ColumnDef[]>(EXISTING);
-  return <RegistryColumnEditor columns={columns} onChange={setColumns} />;
+  const change = (next: ColumnDef[]): void => {
+    setColumns(next);
+    onColumns?.(next);
+  };
+  return <RegistryColumnEditor columns={columns} onChange={change} savedKeys={SAVED_KEYS} />;
 }
 
 describe('RegistryColumnEditor', () => {
@@ -34,5 +40,24 @@ describe('RegistryColumnEditor', () => {
     for (const input of screen.getAllByPlaceholderText('Column label')) {
       expect(input).not.toHaveFocus();
     }
+  });
+
+  it('derives a new column key from its whole label', async () => {
+    let latest: ColumnDef[] = [];
+    render(<Harness onColumns={(c) => { latest = c; }} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /add column/i }));
+    await userEvent.type(screen.getAllByPlaceholderText('Column label')[10], 'Evidences');
+
+    expect(latest[10].key).toBe('evidences');
+  });
+
+  it('keeps the key of a saved column when its label is renamed', async () => {
+    let latest: ColumnDef[] = [];
+    render(<Harness onColumns={(c) => { latest = c; }} />);
+
+    await userEvent.type(screen.getAllByPlaceholderText('Column label')[0], ' renamed');
+
+    expect(latest[0]).toMatchObject({ key: 'col_0', label: 'Column 0 renamed' });
   });
 });

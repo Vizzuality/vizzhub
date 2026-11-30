@@ -167,9 +167,17 @@ function SortableColumn({
 interface RegistryColumnEditorProps {
   readonly columns: ColumnDef[];
   readonly onChange: (columns: ColumnDef[]) => void;
+  /** Keys already saved in the schema; rows store data under them, so they never change. */
+  readonly savedKeys?: ReadonlySet<string>;
 }
 
-export function RegistryColumnEditor({ columns, onChange }: RegistryColumnEditorProps): JSX.Element {
+const NO_SAVED_KEYS: ReadonlySet<string> = new Set();
+
+export function RegistryColumnEditor({
+  columns,
+  onChange,
+  savedKeys = NO_SAVED_KEYS,
+}: RegistryColumnEditorProps): JSX.Element {
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -190,7 +198,7 @@ export function RegistryColumnEditor({ columns, onChange }: RegistryColumnEditor
     const updated = columns.map((col, i) => {
       if (i !== index) return col;
       const merged = { ...col, ...updates };
-      if (updates.label !== undefined && !col.key) {
+      if (updates.label !== undefined && !savedKeys.has(col.key)) {
         merged.key = toKey(updates.label);
       }
       if (merged.type !== 'select') {

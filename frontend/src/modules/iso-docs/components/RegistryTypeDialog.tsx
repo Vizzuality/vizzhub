@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -57,6 +57,11 @@ export function RegistryTypeDialog({
     }
   }, [open, registryType]);
 
+  const savedKeys = useMemo(
+    () => new Set(registryType?.schema.map((c) => c.key) ?? []),
+    [registryType],
+  );
+
   const isValid = name.trim().length > 0 && columns.length > 0 &&
     columns.every((c) => c.label.trim() && c.key.trim());
 
@@ -114,7 +119,7 @@ export function RegistryTypeDialog({
               />
               <Label htmlFor="rt-yearly">Yearly registry (data partitioned by year)</Label>
             </div>
-            <RegistryColumnEditor columns={columns} onChange={setColumns} />
+            <RegistryColumnEditor columns={columns} onChange={setColumns} savedKeys={savedKeys} />
           </div>
           {error && (
             <p className="text-sm text-destructive">{error}</p>
