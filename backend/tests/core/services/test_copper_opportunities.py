@@ -1,6 +1,7 @@
 """Opportunities offered for import into the new-project form."""
 
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -89,6 +90,30 @@ async def test_pending_opportunity_prefills_the_project(db_session):
     assert (opp.start_date, opp.end_date) == (date(2026, 11, 30), date(2026, 12, 31))
     assert (opp.client_id, opp.new_client) == (client.id, None)
     assert opp.linked_projects == []
+
+
+def _midnight(day: date, tz: str) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=ZoneInfo(tz)).timestamp())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tz", ["Europe/Madrid", "America/New_York", "UTC"])
+async def test_copper_dates_keep_the_calendar_day_of_any_timezone(db_session, tz):
+    # Copper stores a Date field as midnight in the editor's timezone, so
+    # 1 Nov in Madrid arrives as 31 Oct 23:00 UTC.
+    start, end = date(2026, 11, 1), date(2027, 6, 30)
+    raw = _opp(
+        1,
+        "Dated",
+        company_id=None,
+        company="X",
+        start=_midnight(start, tz),
+        end=_midnight(end, tz),
+    )
+
+    [opp] = await list_importable_opportunities(db_session, FakeCopper([raw]), now=NOW)
+
+    assert (opp.start_date, opp.end_date) == (start, end)
 
 
 @pytest.mark.asyncio

@@ -37,6 +37,7 @@ _CURRENCIES = {"USD": "dollar", "EUR": "euro", "GBP": "GBP", "CAD": "CAD"}
 # Copper-era codes end in ".<opportunity id>"; old Copper ids have only 6 digits.
 _TRAILING_ID = re.compile(r"\.\s*(\d{6,})\s*$")
 _SUGGESTION_THRESHOLD = 0.6
+_HALF_DAY_SECONDS = 12 * 3600
 
 Group = Literal["pending_signature", "signed"]
 
@@ -144,7 +145,7 @@ def _build(
 
     def day(name: str) -> date | None:
         value = custom.get(fields.get(name, -1))
-        return _to_date(value) if isinstance(value, int) else None
+        return _calendar_day(value) if isinstance(value, int) else None
 
     linked = projects.linked_to(raw["id"])
     code = text(FIELD_CONTRACT_CODE)
@@ -170,6 +171,13 @@ def _to_date(timestamp: object) -> date | None:
     if not isinstance(timestamp, int) or timestamp <= 0:
         return None
     return datetime.fromtimestamp(timestamp, UTC).date()
+
+
+def _calendar_day(timestamp: int) -> date | None:
+    # Copper stores a Date field as midnight in the editor's timezone (Madrid
+    # midnight is 22:00/23:00 UTC the day before). Rounding to the nearest UTC
+    # midnight recovers the calendar day for any offset within ±12h.
+    return _to_date(timestamp + _HALF_DAY_SECONDS) if timestamp > 0 else None
 
 
 class _ProjectIndex:
