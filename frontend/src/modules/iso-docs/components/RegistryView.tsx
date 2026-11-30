@@ -162,9 +162,9 @@ function RowLightbox({ row, rowIndex, columns, isEditor, onSave, onUploadAttachm
     <LightboxShell title={`Row #${rowIndex}`} onClose={onClose}>
       <div className="px-6 py-5 space-y-4">
         {columns.map((col) => {
-          const cellAttachment = col.type === 'attachment'
-            ? row.attachments.find((a) => a.field_key === col.key)
-            : undefined;
+          const cellAttachments = col.type === 'attachment'
+            ? row.attachments.filter((a) => a.field_key === col.key)
+            : [];
           return (
             <div key={col.key}>
               <dt className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">{col.label}</dt>
@@ -174,7 +174,7 @@ function RowLightbox({ row, rowIndex, columns, isEditor, onSave, onUploadAttachm
                   col={col}
                   isEditor={isEditor}
                   onSave={onSave}
-                  attachment={cellAttachment}
+                  attachments={cellAttachments}
                   onUploadAttachment={onUploadAttachment}
                   onDeleteAttachment={onDeleteAttachment}
                   wrap
@@ -626,9 +626,9 @@ export function RegistryView({ nodeId, registryTypeId, isEditor, headerSlot }: R
                     </div>
                   </td>
                   {visibleColumns.map((col) => {
-                    const cellAttachment = col.type === 'attachment'
-                      ? row.attachments.find((a) => a.field_key === col.key)
-                      : undefined;
+                    const cellAttachments = col.type === 'attachment'
+                      ? row.attachments.filter((a) => a.field_key === col.key)
+                      : [];
                     return (
                       <td key={col.key} className="px-3 py-1.5 max-w-xs align-top">
                         <div className="flex items-start gap-1">
@@ -638,7 +638,7 @@ export function RegistryView({ nodeId, registryTypeId, isEditor, headerSlot }: R
                             isEditor={isEditor}
                             onSave={(key, value) => handleInlineSave(row, key, value)}
                             wrap
-                            attachment={cellAttachment}
+                            attachments={cellAttachments}
                             onUploadAttachment={(fieldKey, file) =>
                               uploadAttachment.mutate({ rowId: row.id, file, fieldKey })
                             }

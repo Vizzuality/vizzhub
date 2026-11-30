@@ -45,7 +45,7 @@ interface InlineCellProps {
   readonly col: ColumnDef;
   readonly isEditor: boolean;
   readonly onSave: (key: string, value: unknown) => void;
-  readonly attachment?: RegistryAttachment;
+  readonly attachments?: readonly RegistryAttachment[];
   readonly onUploadAttachment?: (fieldKey: string, file: File) => void;
   readonly onDeleteAttachment?: (attachmentId: string) => void;
   readonly wrap?: boolean;
@@ -164,70 +164,89 @@ function AttachmentIcon({ contentType }: { readonly contentType: string }): JSX.
   return <FileText className="h-3.5 w-3.5 shrink-0" />;
 }
 
+function AttachmentLink({
+  attachment, canDelete, onDelete,
+}: {
+  readonly attachment: RegistryAttachment;
+  readonly canDelete: boolean;
+  readonly onDelete?: (attachmentId: string) => void;
+}): JSX.Element {
+  return (
+    <div className="flex items-center gap-1 min-w-0">
+      <a
+        href={attachment.url ?? '#'}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-primary hover:underline inline-flex items-center gap-1 text-sm truncate"
+        title={attachment.filename}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <AttachmentIcon contentType={attachment.content_type} />
+        <span className="truncate max-w-[150px]">{attachment.filename}</span>
+      </a>
+      {canDelete && onDelete && (
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-destructive shrink-0"
+          onClick={(e) => { e.stopPropagation(); onDelete(attachment.id); }}
+          title="Remove attachment"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function AttachmentCell({
-  col, attachment, isEditor, onUploadAttachment, onDeleteAttachment,
+  col, attachments, isEditor, onUploadAttachment, onDeleteAttachment,
 }: {
   readonly col: ColumnDef;
-  readonly attachment?: RegistryAttachment;
+  readonly attachments: readonly RegistryAttachment[];
   readonly isEditor: boolean;
   readonly onUploadAttachment?: (fieldKey: string, file: File) => void;
   readonly onDeleteAttachment?: (attachmentId: string) => void;
 }): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canUpload = isEditor && Boolean(onUploadAttachment);
 
-  if (attachment) {
-    return (
-      <div className="flex items-center gap-1 min-h-[1.5rem]">
-        <a
-          href={attachment.url ?? '#'}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-primary hover:underline inline-flex items-center gap-1 text-sm truncate"
-          title={attachment.filename}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <AttachmentIcon contentType={attachment.content_type} />
-          <span className="truncate max-w-[150px]">{attachment.filename}</span>
-        </a>
-        {isEditor && onDeleteAttachment && (
-          <button
-            type="button"
-            className="text-muted-foreground hover:text-destructive shrink-0"
-            onClick={(e) => { e.stopPropagation(); onDeleteAttachment(attachment.id); }}
-            title="Remove attachment"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  if (!isEditor || !onUploadAttachment) {
+  if (attachments.length === 0 && !canUpload) {
     return <div className="flex items-center min-h-[1.5rem]"><span className="text-muted-foreground">-</span></div>;
   }
 
   return (
-    <div className="flex items-center min-h-[1.5rem]">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onUploadAttachment(col.key, file);
-          e.target.value = '';
-        }}
-      />
-      <button
-        type="button"
-        className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
-        onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}
-        title="Upload file"
-      >
-        <Upload className="h-3.5 w-3.5" />
-      </button>
+    <div className="flex flex-col gap-1 min-h-[1.5rem] justify-center">
+      {attachments.map((attachment) => (
+        <AttachmentLink
+          key={attachment.id}
+          attachment={attachment}
+          canDelete={isEditor}
+          onDelete={onDeleteAttachment}
+        />
+      ))}
+      {canUpload && onUploadAttachment && (
+        <div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onUploadAttachment(col.key, file);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
+            onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}
+            title="Upload file"
+          >
+            <Upload className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -415,7 +434,7 @@ function useInlineEditing(
 }
 
 export function InlineCell({
-  value, col, isEditor, onSave, attachment, onUploadAttachment, onDeleteAttachment, wrap,
+  value, col, isEditor, onSave, attachments = [], onUploadAttachment, onDeleteAttachment, wrap,
 }: InlineCellProps): JSX.Element {
   const {
     editing, setEditing, draft, setDraft, inputRef,
@@ -423,7 +442,7 @@ export function InlineCell({
   } = useInlineEditing(value, col.key, onSave, isEditor);
 
   if (col.type === 'attachment') {
-    return <AttachmentCell col={col} attachment={attachment} isEditor={isEditor}
+    return <AttachmentCell col={col} attachments={attachments} isEditor={isEditor}
       onUploadAttachment={onUploadAttachment} onDeleteAttachment={onDeleteAttachment} />;
   }
 
