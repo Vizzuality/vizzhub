@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -54,10 +54,24 @@ interface SortableColumnProps {
   readonly index: number;
   readonly onUpdate: (index: number, updates: Partial<ColumnDef>) => void;
   readonly onRemove: (index: number) => void;
+  readonly focusOnMount: boolean;
 }
 
-function SortableColumn({ id, col, index, onUpdate, onRemove }: SortableColumnProps): JSX.Element {
+function SortableColumn({
+  id,
+  col,
+  index,
+  onUpdate,
+  onRemove,
+  focusOnMount,
+}: SortableColumnProps): JSX.Element {
   const [optionsText, setOptionsText] = useState(col.options?.join(', ') ?? '');
+  const labelRef = useRef<HTMLInputElement>(null);
+
+  // Long schemas scroll the dialog; focusing brings the new column into view.
+  useEffect(() => {
+    if (focusOnMount) labelRef.current?.focus();
+  }, [focusOnMount]);
 
   const commitOptions = (): void => {
     const parsed = optionsText.split(',').map((s) => s.trim()).filter(Boolean);
@@ -95,6 +109,7 @@ function SortableColumn({ id, col, index, onUpdate, onRemove }: SortableColumnPr
       </button>
       <div className="flex-1 grid grid-cols-2 gap-2">
         <Input
+          ref={labelRef}
           placeholder="Column label"
           value={col.label}
           onChange={(e) => onUpdate(index, { label: e.target.value })}
@@ -161,8 +176,10 @@ export function RegistryColumnEditor({ columns, onChange }: RegistryColumnEditor
   );
 
   const sortableIds = columns.map((_, i) => `col-${i}`);
+  const [addedIndex, setAddedIndex] = useState<number | null>(null);
 
   const addColumn = (): void => {
+    setAddedIndex(columns.length);
     onChange([
       ...columns,
       { key: '', label: '', type: 'string', required: false },
@@ -226,6 +243,7 @@ export function RegistryColumnEditor({ columns, onChange }: RegistryColumnEditor
                 index={index}
                 onUpdate={updateColumn}
                 onRemove={removeColumn}
+                focusOnMount={index === addedIndex}
               />
             ))}
           </div>
