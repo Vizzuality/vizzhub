@@ -14,10 +14,13 @@ Step-by-step guide to deploy Hub infrastructure from scratch.
 | Secret | Source |
 |--------|--------|
 | `github_token` | Not in tfvars: run tofu with `GITHUB_TOKEN=$(gh auth token)` |
-| `google_client_id` | Google Cloud Console → APIs & Services → Credentials |
-| `google_client_secret` | Google Cloud Console → APIs & Services → Credentials |
-| `jira_client_id` | Atlassian Developer Console → OAuth 2.0 apps |
-| `jira_client_secret` | Atlassian Developer Console → OAuth 2.0 apps |
+| Google OAuth `client_id` / `client_secret` | Google Cloud Console → APIs & Services → Credentials |
+| Jira OAuth `client_id` / `client_secret` | Atlassian Developer Console → OAuth 2.0 apps |
+
+The OAuth credentials are not tofu variables. The first apply creates the
+`/hub/prod/google-oauth` and `/hub/prod/jira-oauth` secrets with empty values;
+set their real JSON (`{"client_id": "...", "client_secret": "..."}`) in Secrets
+Manager before the first deploy. Later applies never touch those values.
 
 ---
 

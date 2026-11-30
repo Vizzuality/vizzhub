@@ -48,17 +48,8 @@ github_org   = "Vizzuality"
 github_repo  = "vizzhub"
 # github_token: leave unset and export GITHUB_TOKEN=$(gh auth token) when running tofu
 
-# =============================================================================
-# Google OAuth (from Google Cloud Console)
-# =============================================================================
-google_client_id     = ""
-google_client_secret = ""
-
-# =============================================================================
-# Jira OAuth (from Atlassian Developer Console)
-# =============================================================================
-jira_client_id     = ""
-jira_client_secret = ""
+# Google and Jira OAuth credentials are not set here: fill the
+# /hub/prod/google-oauth and /hub/prod/jira-oauth secrets in Secrets Manager.
 
 # =============================================================================
 # Monitoring (optional)

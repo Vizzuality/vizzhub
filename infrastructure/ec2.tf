@@ -186,6 +186,11 @@ resource "aws_instance" "main" {
   }
 
   # No user_data needed - ECS AMI has Docker, deploy pipeline handles the rest
+  lifecycle {
+    # The provider reports a user_data diff although none is configured;
+    # applying it would stop and start the instance for nothing.
+    ignore_changes = [user_data]
+  }
 
   metadata_options {
     http_endpoint               = "enabled"

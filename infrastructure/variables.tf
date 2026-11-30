@@ -116,34 +116,8 @@ variable "alarm_email" {
 }
 
 # =============================================================================
-# Secrets (stored in Secrets Manager, values from tfvars)
+# Secrets
 # =============================================================================
-
-# Google OAuth
-variable "google_client_id" {
-  description = "Google OAuth client ID"
-  type        = string
-  sensitive   = true
-}
-
-variable "google_client_secret" {
-  description = "Google OAuth client secret"
-  type        = string
-  sensitive   = true
-}
-
-# Jira OAuth
-variable "jira_client_id" {
-  description = "Jira OAuth client ID"
-  type        = string
-  sensitive   = true
-}
-
-variable "jira_client_secret" {
-  description = "Jira OAuth client secret"
-  type        = string
-  sensitive   = true
-}
 
 # GitHub
 variable "github_token" {
@@ -151,24 +125,4 @@ variable "github_token" {
   type        = string
   sensitive   = true
   default     = null
-}
-
-# Grafana Cloud
-variable "grafana_cloud_api_token" {
-  description = "Grafana Cloud API token for metrics and logs"
-  type        = string
-  sensitive   = true
-  default     = ""
-}
-
-variable "grafana_cloud_prometheus_username" {
-  description = "Grafana Cloud Prometheus remote_write username"
-  type        = string
-  default     = ""
-}
-
-variable "grafana_cloud_loki_username" {
-  description = "Grafana Cloud Loki push username"
-  type        = string
-  default     = ""
 }

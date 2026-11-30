@@ -60,7 +60,9 @@ resource "aws_secretsmanager_secret_version" "jwt_secrets" {
   })
 }
 
-# Secret - Google OAuth (from tfvars)
+# Secret - Google OAuth
+# OpenTofu owns the secret but not its value: it is set once in the console
+# (Secrets Manager) and must never be overwritten from tfvars.
 resource "aws_secretsmanager_secret" "google_oauth" {
   name        = "/${var.project_name}/${var.environment}/google-oauth"
   description = "Google OAuth credentials for ${var.project_name}"
@@ -69,12 +71,18 @@ resource "aws_secretsmanager_secret" "google_oauth" {
 resource "aws_secretsmanager_secret_version" "google_oauth" {
   secret_id = aws_secretsmanager_secret.google_oauth.id
   secret_string = jsonencode({
-    client_id     = var.google_client_id
-    client_secret = var.google_client_secret
+    client_id     = ""
+    client_secret = ""
   })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
 }
 
-# Secret - Jira OAuth (from tfvars)
+# Secret - Jira OAuth
+# OpenTofu owns the secret but not its value: it is set once in the console
+# (Secrets Manager) and must never be overwritten from tfvars.
 resource "aws_secretsmanager_secret" "jira_oauth" {
   name        = "/${var.project_name}/${var.environment}/jira-oauth"
   description = "Jira OAuth credentials for ${var.project_name}"
@@ -83,9 +91,13 @@ resource "aws_secretsmanager_secret" "jira_oauth" {
 resource "aws_secretsmanager_secret_version" "jira_oauth" {
   secret_id = aws_secretsmanager_secret.jira_oauth.id
   secret_string = jsonencode({
-    client_id     = var.jira_client_id
-    client_secret = var.jira_client_secret
+    client_id     = ""
+    client_secret = ""
   })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
 }
 
 # Secret - MCP OAuth Client (auto-generated)
@@ -116,7 +128,8 @@ resource "aws_secretsmanager_secret_version" "mcp_oauth" {
   })
 }
 
-# Secret - Grafana Cloud (from tfvars)
+# Secret - Grafana Cloud
+# Same as the OAuth secrets: the value is set in Secrets Manager, not in tfvars.
 resource "aws_secretsmanager_secret" "grafana_cloud" {
   name        = "/${var.project_name}/${var.environment}/grafana-cloud"
   description = "Grafana Cloud credentials for ${var.project_name}"
@@ -125,10 +138,14 @@ resource "aws_secretsmanager_secret" "grafana_cloud" {
 resource "aws_secretsmanager_secret_version" "grafana_cloud" {
   secret_id = aws_secretsmanager_secret.grafana_cloud.id
   secret_string = jsonencode({
-    api_token           = var.grafana_cloud_api_token
-    prometheus_username = var.grafana_cloud_prometheus_username
+    api_token           = ""
+    prometheus_username = ""
     prometheus_endpoint = "https://prometheus-prod-58-prod-eu-central-0.grafana.net/api/prom/push"
-    loki_username       = var.grafana_cloud_loki_username
+    loki_username       = ""
     loki_endpoint       = "https://logs-prod-039.grafana.net/loki/api/v1/push"
   })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
 }
