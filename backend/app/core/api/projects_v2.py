@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from app.core.api import projects_budget, projects_copper, projects_links
+from app.core.api import projects_budget, projects_closure, projects_copper, projects_links
 from app.core.api.deps import (
     CurrentUser,
     DBSession,
@@ -43,6 +43,7 @@ router = APIRouter()
 router.include_router(projects_budget.router)
 router.include_router(projects_links.router)
 router.include_router(projects_copper.router)
+router.include_router(projects_closure.router)
 
 ALLOWED_SORT_FIELDS = {"name", "created_at", "status"}
 MAX_PAGE_SIZE = 100

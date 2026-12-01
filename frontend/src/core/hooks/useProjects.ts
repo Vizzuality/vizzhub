@@ -53,6 +53,15 @@ export function useProjectManagers() {
   });
 }
 
+export function useClosureDocument(id: string) {
+  return useQuery({
+    queryKey: queryKeys.projects.closureDocument(id),
+    queryFn: () => projectsApi.getClosureDocument(id),
+    enabled: !!id,
+    retry: false,
+  });
+}
+
 export function useProject(id: string) {
   return useQuery({
     queryKey: queryKeys.projects.detail(id),

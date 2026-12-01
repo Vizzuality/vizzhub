@@ -1,10 +1,19 @@
 import { Link } from 'react-router-dom';
-import { Building2, Calendar, Github, BarChart3, Layers, Pencil, UserRound } from 'lucide-react';
+import {
+  Building2,
+  Calendar,
+  FileCheck,
+  Github,
+  BarChart3,
+  Layers,
+  Pencil,
+  UserRound,
+} from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/utils/formatters';
-import { getStatusLabel } from '@/utils/projectStatus';
-import { useAnyPermission, Action } from '@/core/permissions';
+import { getStatusLabel, hasClosureDocument } from '@/utils/projectStatus';
+import { useAnyPermission, usePermission, Action } from '@/core/permissions';
 import { useProjectContext } from '@/core/contexts/ProjectContext';
 import { ProjectHeaderKpis } from '@/core/components/ProjectHeaderKpis';
 
@@ -17,6 +26,7 @@ const STATUS_DOT: Record<string, string> = {
 export function ProjectHeader(): JSX.Element {
   const { project } = useProjectContext();
   const canManage = useAnyPermission(Action.PROJECTS_EDIT, Action.PROJECTS_MANAGE);
+  const canManageTracker = usePermission(Action.TRACKER_MANAGE);
   const hasDateRange = project.start_date || project.end_date;
   const clientName = project.client_name;
 
@@ -85,6 +95,13 @@ export function ProjectHeader(): JSX.Element {
 
       <div className="flex items-center gap-6 shrink-0">
         <ProjectHeaderKpis />
+        {canManageTracker && hasClosureDocument(project) && (
+          <Link to={`/projects/${project.id}/closure`}>
+            <Button type="button" variant="outline" size="sm">
+              <FileCheck className="w-4 h-4 mr-2" /> Closure document
+            </Button>
+          </Link>
+        )}
         {canManage && (
           <Link to={`/projects/${project.id}/edit`}>
             <Button type="button" variant="outline" size="sm">

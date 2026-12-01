@@ -9,8 +9,14 @@ import type {
 } from '@/types';
 import api from './client';
 import type { CopperOpportunity } from '@/core/types/copper';
+import type { ClosureDocument } from '@/core/types/project';
 
 export const projectsApi = {
+  getClosureDocument: async (id: string): Promise<ClosureDocument> => {
+    const response = await api.get<ClosureDocument>(`/projects/${id}/closure-document`);
+    return response.data;
+  },
+
   list: async (params: ProjectListParams = {}): Promise<PaginatedProjects> => {
     const response = await api.get<PaginatedProjects>('/projects', { params });
     return response.data;

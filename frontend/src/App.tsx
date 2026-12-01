@@ -61,6 +61,7 @@ import PortfolioPrograms from './modules/portfolio/pages/PortfolioPrograms';
 import ProgramDetail from './modules/portfolio/pages/ProgramDetail';
 import NotFound from './core/pages/NotFound';
 import ProjectHubLayout from './core/pages/ProjectHub';
+import ProjectClosureDocument from './core/pages/ProjectClosureDocument';
 
 const SentryRoutes = Sentry.withSentryReactRouterV6Routing(Routes);
 
@@ -176,6 +177,9 @@ function AppRoutes(): JSX.Element {
             <Route element={<PermissionRoute require={Action.PORTFOLIO_VIEW} />}>
               <Route path="portfolio" element={<ProjectPortfolio />} />
             </Route>
+            <Route element={<PermissionRoute require={Action.TRACKER_MANAGE} />}>
+              <Route path="closure" element={<ProjectClosureDocument />} />
+            </Route>
           </Route>
           <Route path="/scorecard/:id" element={<LegacyScorecardRedirect />} />
           <Route path="/admin" element={<Admin />}>
@@ -254,6 +258,9 @@ function AppRoutes(): JSX.Element {
             </Route>
             <Route element={<PermissionRoute require={Action.PORTFOLIO_VIEW} />}>
               <Route path="portfolio" element={<ProjectPortfolio />} />
+            </Route>
+            <Route element={<PermissionRoute require={Action.TRACKER_MANAGE} />}>
+              <Route path="closure" element={<ProjectClosureDocument />} />
             </Route>
           </Route>
           <Route path="/scorecard/:id" element={<LegacyScorecardRedirect />} />

@@ -121,3 +121,26 @@ export interface ProgramSummary {
 export interface BudgetPreviewResponse {
   budget_eur: number | null;
 }
+
+export interface ClosureInvoice {
+  code: string | null;
+  milestone: string;
+  date: string;
+  amount: number;
+}
+
+/** Signed ISO 9001 §8.6 closure evidence for a finished project. */
+export interface ClosureDocument {
+  project_name: string;
+  project_code: string | null;
+  client_name: string | null;
+  project_manager_name: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  closure_date: string;
+  currency: string;
+  invoices: ClosureInvoice[];
+  final_invoice_date: string | null;
+  signed_by: string;
+  signer_role: string;
+}

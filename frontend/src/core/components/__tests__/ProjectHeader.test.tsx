@@ -77,4 +77,41 @@ describe('ProjectHeader', () => {
     expect(screen.queryByText('Burn')).not.toBeInTheDocument();
     expect(screen.queryByText('Progress')).not.toBeInTheDocument();
   });
+
+  describe('closure document link', () => {
+    const closed = { status: 'finished', finished_at: '2026-10-15' } as Partial<Project>;
+
+    it('is offered for a project closed after the cutoff', () => {
+      mockPerms = { 'tracker:manage': true };
+      renderHeader(closed);
+      expect(screen.getByRole('link', { name: /closure document/i })).toHaveAttribute(
+        'href',
+        '/projects/p1/closure',
+      );
+    });
+
+    it('uses the end date when the closure date is missing', () => {
+      mockPerms = { 'tracker:manage': true };
+      renderHeader({ status: 'finished', finished_at: null, end_date: '2026-04-30' });
+      expect(screen.queryByRole('link', { name: /closure document/i })).toBeNull();
+    });
+
+    it('is not offered for projects closed before the cutoff', () => {
+      mockPerms = { 'tracker:manage': true };
+      renderHeader({ ...closed, finished_at: '2026-05-06' });
+      expect(screen.queryByRole('link', { name: /closure document/i })).toBeNull();
+    });
+
+    it('is not offered for open projects', () => {
+      mockPerms = { 'tracker:manage': true };
+      renderHeader({ status: 'live', finished_at: null });
+      expect(screen.queryByRole('link', { name: /closure document/i })).toBeNull();
+    });
+
+    it('needs tracker manage permission', () => {
+      mockPerms = { 'tracker:view': true };
+      renderHeader(closed);
+      expect(screen.queryByRole('link', { name: /closure document/i })).toBeNull();
+    });
+  });
 });
