@@ -147,6 +147,7 @@ export const queryKeys = {
     userDetail: (userId: string, startDate: string, endDate: string) =>
       ['capacity', 'user-detail', userId, startDate, endDate] as const,
     reportableUsers: ['capacity', 'reportable-users'] as const,
+    plannableProjects: ['capacity', 'plannable-projects'] as const,
     allocationUsers: (startDate?: string, endDate?: string) =>
       ['capacity', 'allocation-users', startDate, endDate] as const,
     allocationProjects: (startDate?: string, endDate?: string) =>

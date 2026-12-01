@@ -1,11 +1,27 @@
 import api from '@/core/services/client';
+import type { ProjectSummary } from '@/core/types/project';
 import type {
   CellUpdate,
   PlannerResponse,
   UpdatedAtResponse,
 } from '@/modules/capacity/types/planner';
 
+// Proposals are planned ahead of signature, so the planner offers them too.
+const PLANNABLE_STATUSES = ['live', 'proposal'] as const;
+
 export const plannerApi = {
+  listPlannableProjects: async (): Promise<ProjectSummary[]> => {
+    const lists = await Promise.all(
+      PLANNABLE_STATUSES.map(async (status) => {
+        const response = await api.get<ProjectSummary[]>('/projects', {
+          params: { lightweight: true, status },
+        });
+        return response.data;
+      }),
+    );
+    return lists.flat().sort((a, b) => a.name.localeCompare(b.name));
+  },
+
   get: async (
     start: string,
     end: string,

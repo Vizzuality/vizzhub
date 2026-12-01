@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUrlState } from '@/shared/hooks/useUrlState';
 import { usePermission, Action } from '@/core/permissions';
-import { useActiveProjectSummaries } from '@/core/hooks/useProjects';
 import { useReportableUsers } from '@/modules/capacity/hooks/useReportableUsers';
+import { usePlannableProjects } from '@/modules/capacity/hooks/usePlannableProjects';
 import { usePlannerData } from '@/modules/capacity/hooks/usePlannerData';
 import { usePlannerMutations } from '@/modules/capacity/hooks/usePlannerMutations';
 import { PlannerToolbar } from '@/modules/capacity/components/PlannerToolbar';
@@ -52,7 +52,7 @@ export default function Planner(): JSX.Element {
     state.start, state.end, state.group, flushUpdates,
   );
 
-  const { data: projects } = useActiveProjectSummaries();
+  const { data: projects } = usePlannableProjects();
   const { data: reportableUsers } = useReportableUsers();
 
   // Local-only rows not yet persisted (no cells saved yet)
