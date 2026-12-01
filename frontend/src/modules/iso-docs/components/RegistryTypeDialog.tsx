@@ -11,8 +11,21 @@ import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Switch } from '@/shared/components/ui/switch';
 import { Textarea } from '@/shared/components/ui/textarea';
+import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { RegistryColumnEditor } from './RegistryColumnEditor';
+import { RegistrySchemaJsonEditor } from './RegistrySchemaJsonEditor';
+import { SchemaKeyChangesWarning } from './SchemaKeyChangesWarning';
+import { parseSchemaJson, SCHEMA_TEMPLATE } from '../utils/schemaJson';
 import type { RegistryType, ColumnDef } from '../types/registry';
+
+type SchemaView = 'columns' | 'json';
+
+const SCHEMA_VIEWS = [
+  { value: 'columns', label: 'Columns' },
+  { value: 'json', label: 'JSON' },
+] as const;
+
+const TEMPLATE_COLUMNS = (parseSchemaJson(SCHEMA_TEMPLATE) as { columns: ColumnDef[] }).columns;
 
 interface RegistryTypeDialogProps {
   readonly open: boolean;
@@ -40,9 +53,13 @@ export function RegistryTypeDialog({
   const [description, setDescription] = useState('');
   const [isYearly, setIsYearly] = useState(false);
   const [columns, setColumns] = useState<ColumnDef[]>([]);
+  const [view, setView] = useState<SchemaView>('columns');
+  const [jsonError, setJsonError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
+      setView('columns');
+      setJsonError(null);
       if (registryType) {
         setName(registryType.name);
         setDescription(registryType.description ?? '');
@@ -62,7 +79,14 @@ export function RegistryTypeDialog({
     [registryType],
   );
 
-  const isValid = name.trim().length > 0 && columns.length > 0 &&
+  const changeView = (next: SchemaView): void => {
+    // Leaving JSON while it does not parse would silently drop the edits.
+    if (jsonError) return;
+    if (next === 'json' && columns.length === 0) setColumns(TEMPLATE_COLUMNS);
+    setView(next);
+  };
+
+  const isValid = !jsonError && name.trim().length > 0 && columns.length > 0 &&
     columns.every((c) => c.label.trim() && c.key.trim());
 
   const handleSubmit = (e: React.FormEvent): void => {
@@ -119,7 +143,25 @@ export function RegistryTypeDialog({
               />
               <Label htmlFor="rt-yearly">Yearly registry (data partitioned by year)</Label>
             </div>
-            <RegistryColumnEditor columns={columns} onChange={setColumns} savedKeys={savedKeys} />
+            <SegmentedControl
+              ariaLabel="Schema view"
+              options={SCHEMA_VIEWS}
+              value={view}
+              onChange={changeView}
+            />
+            {view === 'columns' ? (
+              <RegistryColumnEditor columns={columns} onChange={setColumns} savedKeys={savedKeys} />
+            ) : (
+              <RegistrySchemaJsonEditor
+                initialColumns={columns}
+                onChange={setColumns}
+                onErrorChange={setJsonError}
+                error={jsonError}
+              />
+            )}
+            {registryType && (
+              <SchemaKeyChangesWarning saved={registryType.schema} next={columns} />
+            )}
           </div>
           {error && (
             <p className="text-sm text-destructive">{error}</p>
