@@ -199,6 +199,40 @@ class TestGlobalMetricsServiceAveraging:
         assert result.lead_time_days.value == pytest.approx(4.0, rel=0.01)
         assert result.lead_time_days.count == 3
 
+    def test_average_indicators_covers_every_kpi_dashboard_indicator(
+        self, global_metrics_service: GlobalMetricsService
+    ) -> None:
+        indicators = [
+            IndicatorsCreate(
+                cost_variance_pct=-0.1,
+                post_contract_tasks=2,
+                pr_size_median=100.0,
+                review_turnaround_hours=4.0,
+                prs_without_review=1,
+            ),
+            IndicatorsCreate(
+                cost_variance_pct=0.3,
+                post_contract_tasks=0,
+                pr_size_median=300.0,
+                review_turnaround_hours=None,
+                prs_without_review=3,
+            ),
+        ]
+
+        result = global_metrics_service._average_indicators(indicators, [])
+
+        assert (result.cost_variance_pct.value, result.cost_variance_pct.count) == (
+            pytest.approx(0.1),
+            2,
+        )
+        assert (result.post_contract_tasks.value, result.post_contract_tasks.count) == (1.0, 2)
+        assert (result.pr_size_median.value, result.pr_size_median.count) == (200.0, 2)
+        assert (result.review_turnaround_hours.value, result.review_turnaround_hours.count) == (
+            4.0,
+            1,
+        )
+        assert (result.prs_without_review.value, result.prs_without_review.count) == (2.0, 2)
+
     def test_average_indicators_empty_list(
         self, global_metrics_service: GlobalMetricsService
     ) -> None:
@@ -607,6 +641,16 @@ class TestGlobalMetricsAPI:
         data = response.json()
         assert len(data["records"]) >= 1
         assert data["records"][0]["project_count"] == 3
+        indicators = data["records"][0]["indicators"]
+        for key in (
+            "cost_variance_pct",
+            "post_contract_tasks",
+            "pr_size_median",
+            "review_turnaround_hours",
+            "prs_without_review",
+        ):
+            assert key in indicators
+        assert indicators["prs_without_review"]["count"] > 0
 
     @pytest.mark.asyncio
     async def test_get_history_with_limit(

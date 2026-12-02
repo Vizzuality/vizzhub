@@ -36,6 +36,11 @@ export interface GlobalIndicators {
   client_satisfaction: IndicatorValue;
   story_review_ratio: IndicatorValue;
   strategic_impact: IndicatorValue;
+  cost_variance_pct: IndicatorValue;
+  post_contract_tasks: IndicatorValue;
+  pr_size_median: IndicatorValue;
+  review_turnaround_hours: IndicatorValue;
+  prs_without_review: IndicatorValue;
 }
 
 export interface GlobalScores {

@@ -11,6 +11,35 @@ from sqlalchemy.sql import func
 
 from app.database import Base
 
+# Averaged indicators: one column pair (value, _count) per field in global_metrics.
+GLOBAL_INDICATOR_FIELDS = [
+    "spi",
+    "cpi",
+    "on_time_milestones",
+    "defect_density",
+    "escaped_rate",
+    "mttr_hours",
+    "governance_compliance",
+    "lead_time_days",
+    "deployment_frequency",
+    "change_failure_rate",
+    "commitment_reliability",
+    "pr_review_ratio",
+    "test_maturity",
+    "arch_checklist",
+    "high_vulns",
+    "okr_impact",
+    "pm_satisfaction",
+    "client_satisfaction",
+    "story_review_ratio",
+    "strategic_impact",
+    "cost_variance_pct",
+    "post_contract_tasks",
+    "pr_size_median",
+    "review_turnaround_hours",
+    "prs_without_review",
+]
+
 
 class GlobalMetricsDB(Base):
     """Stores averaged metrics across all projects for a given month.
@@ -95,6 +124,16 @@ class GlobalMetricsDB(Base):
 
     strategic_impact: Mapped[float | None] = mapped_column(Float, nullable=True)
     strategic_impact_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cost_variance_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_variance_pct_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    post_contract_tasks: Mapped[float | None] = mapped_column(Float, nullable=True)
+    post_contract_tasks_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pr_size_median: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pr_size_median_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_turnaround_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_turnaround_hours_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prs_without_review: Mapped[float | None] = mapped_column(Float, nullable=True)
+    prs_without_review_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # === Averaged Dimension Scores (0-100 scale) + counts ===
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -177,6 +216,11 @@ class GlobalIndicators(BaseModel):
     client_satisfaction: IndicatorValue = Field(default_factory=IndicatorValue)
     story_review_ratio: IndicatorValue = Field(default_factory=IndicatorValue)
     strategic_impact: IndicatorValue = Field(default_factory=IndicatorValue)
+    cost_variance_pct: IndicatorValue = Field(default_factory=IndicatorValue)
+    post_contract_tasks: IndicatorValue = Field(default_factory=IndicatorValue)
+    pr_size_median: IndicatorValue = Field(default_factory=IndicatorValue)
+    review_turnaround_hours: IndicatorValue = Field(default_factory=IndicatorValue)
+    prs_without_review: IndicatorValue = Field(default_factory=IndicatorValue)
 
 
 class ScoreValue(BaseModel):
@@ -241,28 +285,6 @@ class GlobalMetricsRecord(BaseModel):
     @classmethod
     def from_db(cls, db: GlobalMetricsDB) -> "GlobalMetricsRecord":
         """Create response from DB model."""
-        indicator_fields = [
-            "spi",
-            "cpi",
-            "on_time_milestones",
-            "defect_density",
-            "escaped_rate",
-            "mttr_hours",
-            "governance_compliance",
-            "lead_time_days",
-            "deployment_frequency",
-            "change_failure_rate",
-            "commitment_reliability",
-            "pr_review_ratio",
-            "test_maturity",
-            "arch_checklist",
-            "high_vulns",
-            "okr_impact",
-            "pm_satisfaction",
-            "client_satisfaction",
-            "story_review_ratio",
-            "strategic_impact",
-        ]
 
         score_fields = [
             "score",
@@ -277,7 +299,7 @@ class GlobalMetricsRecord(BaseModel):
         ]
 
         indicators_data = {}
-        for field in indicator_fields:
+        for field in GLOBAL_INDICATOR_FIELDS:
             indicators_data[field] = IndicatorValue(
                 value=getattr(db, field),
                 count=getattr(db, f"{field}_count") or 0,

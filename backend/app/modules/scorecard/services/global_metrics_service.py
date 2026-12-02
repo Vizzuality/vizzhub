@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import ScoringConfig, get_scoring_config
 from app.core.models.project import ProjectDB
 from app.modules.scorecard.models.global_metrics import (
+    GLOBAL_INDICATOR_FIELDS,
     BudgetWeightedScores,
     GlobalIndicators,
     GlobalMetricsDB,
@@ -26,30 +27,6 @@ from app.modules.scorecard.services.score_computation import ScoreComputationSer
 # new rows but their historical rows still represent reality. No
 # additional status filter here.
 
-
-# Indicator fields to average (must match GlobalMetricsDB columns)
-INDICATOR_FIELDS = [
-    "spi",
-    "cpi",
-    "on_time_milestones",
-    "defect_density",
-    "escaped_rate",
-    "mttr_hours",
-    "governance_compliance",
-    "lead_time_days",
-    "deployment_frequency",
-    "change_failure_rate",
-    "commitment_reliability",
-    "pr_review_ratio",
-    "test_maturity",
-    "arch_checklist",
-    "high_vulns",
-    "okr_impact",
-    "pm_satisfaction",
-    "client_satisfaction",
-    "story_review_ratio",
-    "strategic_impact",
-]
 
 # Score fields to average (must match GlobalMetricsDB columns)
 SCORE_FIELDS = [
@@ -159,7 +136,7 @@ class GlobalMetricsService:
         """Calculate average for each indicator, tracking count of non-null values."""
         result = {}
 
-        for field in INDICATOR_FIELDS:
+        for field in GLOBAL_INDICATOR_FIELDS:
             if field == "strategic_impact":
                 result[field] = IndicatorValue(
                     value=sum(strategic_impacts) / len(strategic_impacts)
@@ -310,7 +287,7 @@ class GlobalMetricsService:
         """Build dictionary of DB column values from indicators and scores."""
         data = {"project_count": project_count}
 
-        for field in INDICATOR_FIELDS:
+        for field in GLOBAL_INDICATOR_FIELDS:
             ind_value: IndicatorValue = getattr(indicators, field)
             data[field] = ind_value.value
             data[f"{field}_count"] = ind_value.count
