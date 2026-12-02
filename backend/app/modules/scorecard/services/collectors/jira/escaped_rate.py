@@ -40,6 +40,9 @@ from app.modules.scorecard.services.collectors.jira.utils import build_jql_date_
 if TYPE_CHECKING:
     from app.modules.scorecard.services.collectors.jira.client import JiraClient
 
+# By name, "Environment" resolves to the system text field, which no team fills in.
+ENVIRONMENT_FIELD = "cf[10231]"
+
 
 async def collect_escaped_rate(
     client: "JiraClient",
@@ -63,7 +66,7 @@ async def collect_escaped_rate(
     tasks_date_filter = build_jql_date_filter(period_start, period_end, "resolutiondate")
 
     escaped_filter = (
-        f"type = Bug AND 'Environment' IN ('Staging', 'Production'){escaped_date_filter}"
+        f"type = Bug AND {ENVIRONMENT_FIELD} IN ('Staging', 'Production'){escaped_date_filter}"
     )
     tasks_filter = f"type in (Story, Task, Bug) AND statusCategory = Done{tasks_date_filter}"
 

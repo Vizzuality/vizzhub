@@ -179,7 +179,7 @@ class TestMetricsCollection:
         self._mock_jira_client(collector)
 
         async def count_side_effect(project, jql):
-            if "Environment" in jql and "Staging" in jql:
+            if "cf[10231]" in jql and "Staging" in jql:
                 return 7
             return 0
 
