@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.modules.scorecard.services.collectors.github.review_turnaround import (
-    _get_pr_turnaround_hours,
     collect_review_turnaround,
 )
 
@@ -130,47 +129,3 @@ class TestCollectReviewTurnaround:
 
         # Should use earliest review time
         assert result["review_turnaround_hours"] is not None
-
-
-class TestGetPrTurnaroundHours:
-    @pytest.mark.asyncio
-    async def test_returns_none_when_no_reviews(self, mock_github_client) -> None:
-        """Should return None when PR has no reviews."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: [])
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        pr = {"number": 1, "created_at": "2024-01-01T08:00:00Z"}
-        result = await _get_pr_turnaround_hours(mock_github_client, "owner", "repo", pr)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_returns_hours_to_first_review(self, mock_github_client) -> None:
-        """Should return hours to the earliest review."""
-        mock_http = AsyncMock()
-        reviews = [
-            {"submitted_at": "2024-01-01T12:00:00Z", "state": "APPROVED"},
-            {"submitted_at": "2024-01-01T10:00:00Z", "state": "COMMENTED"},  # Earlier - 2h after PR
-            {"submitted_at": "2024-01-01T14:00:00Z", "state": "APPROVED"},
-        ]
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: reviews)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        pr = {"number": 1, "created_at": "2024-01-01T08:00:00Z"}
-        result = await _get_pr_turnaround_hours(mock_github_client, "owner", "repo", pr)
-
-        assert result is not None
-        assert result == pytest.approx(2.0)  # 10:00 - 08:00 = 2 hours
-
-    @pytest.mark.asyncio
-    async def test_handles_api_error(self, mock_github_client) -> None:
-        """Should return None on API error."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(status_code=500)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        pr = {"number": 1, "created_at": "2024-01-01T08:00:00Z"}
-        result = await _get_pr_turnaround_hours(mock_github_client, "owner", "repo", pr)
-
-        assert result is None

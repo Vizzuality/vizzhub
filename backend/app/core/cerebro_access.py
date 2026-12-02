@@ -115,6 +115,8 @@ NOT_GRANTED: tuple[str, ...] = (
     "access_reviews",
     "access_review_actions",
     "jobs",
+    # Collector cache: raw per-PR data, the indicators live in metrics
+    "github_pr_cache",
     # Financial and commercial
     "accrual_cells",
     "accrual_excel_rows",

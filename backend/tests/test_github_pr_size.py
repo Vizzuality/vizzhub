@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.modules.scorecard.services.collectors.github.pr_size import (
-    _get_pr_size,
     collect_pr_size,
 )
 from app.modules.scorecard.services.collectors.github.utils import TARGET_BRANCHES
@@ -124,44 +123,3 @@ class TestTargetBranches:
         assert "dev" in TARGET_BRANCHES
         assert "develop" in TARGET_BRANCHES
         assert "development" in TARGET_BRANCHES
-
-
-class TestGetPRSize:
-    @pytest.mark.asyncio
-    async def test_returns_sum_of_additions_and_deletions(self, mock_github_client) -> None:
-        """Should return additions + deletions."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {"additions": 150, "deletions": 50},
-        )
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await _get_pr_size(mock_github_client, "owner", "repo", 1)
-
-        assert result == 200
-
-    @pytest.mark.asyncio
-    async def test_returns_none_on_missing_data(self, mock_github_client) -> None:
-        """Should return None if additions/deletions missing."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {"additions": 150},  # Missing deletions
-        )
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await _get_pr_size(mock_github_client, "owner", "repo", 1)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_returns_none_on_api_error(self, mock_github_client) -> None:
-        """Should return None on API error."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(status_code=404)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await _get_pr_size(mock_github_client, "owner", "repo", 1)
-
-        assert result is None

@@ -37,15 +37,12 @@ Industry Benchmarks:
 == END SPEC ==
 """
 
-import asyncio
 import statistics
 from datetime import date
 from typing import TYPE_CHECKING
 
-import structlog
-
+from app.modules.scorecard.services.collectors.github.pr_details import PrDetails, get_pr_details
 from app.modules.scorecard.services.collectors.github.utils import (
-    MAX_CONCURRENT_REQUESTS,
     filter_target_branch_prs,
     get_merged_prs,
 )
@@ -53,14 +50,14 @@ from app.modules.scorecard.services.collectors.github.utils import (
 if TYPE_CHECKING:
     from app.modules.scorecard.services.collectors.github.client import GitHubClient
 
-logger = structlog.get_logger()
-
 
 async def collect_pr_size(
     client: "GitHubClient",
     repo_slug: str,
     period_start: date | None = None,
     period_end: date | None = None,
+    prs: list[dict] | None = None,
+    details: dict[int, PrDetails] | None = None,
 ) -> dict:
     """
     Collect PR size metrics from GitHub.
@@ -70,64 +67,29 @@ async def collect_pr_size(
         repo_slug: Repository in "owner/repo" format
         period_start: Optional start date for punctual filtering (inclusive)
         period_end: Optional end date to filter PRs merged by this date
+        prs: Merged PRs already listed by the caller (fetched when omitted)
+        details: Per-PR details already fetched by the caller (fetched when omitted)
 
     Returns:
         dict with pr_size_median
     """
     owner, repo = client.validate_repo_slug(repo_slug)
 
-    merged_prs = await get_merged_prs(
-        client, owner, repo, period_start=period_start, period_end=period_end
-    )
-
-    if not merged_prs:
-        return {"pr_size_median": None}
-
-    target_prs = filter_target_branch_prs(merged_prs)
+    if prs is None:
+        prs = await get_merged_prs(
+            client, owner, repo, period_start=period_start, period_end=period_end
+        )
+    target_prs = filter_target_branch_prs(prs)
 
     if not target_prs:
         return {"pr_size_median": None}
 
-    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+    if details is None:
+        details = await get_pr_details(client, owner, repo, target_prs)
 
-    async def get_pr_size_with_semaphore(pr: dict) -> int | None:
-        async with semaphore:
-            return await _get_pr_size(client, owner, repo, pr["number"])
-
-    size_results = await asyncio.gather(*[get_pr_size_with_semaphore(pr) for pr in target_prs])
-
-    sizes = [s for s in size_results if s is not None]
-
+    sizes = [details[pr["number"]].size for pr in target_prs]
+    sizes = [s for s in sizes if s is not None]
     if not sizes:
         return {"pr_size_median": None}
 
-    median_size = statistics.median(sizes)
-    return {"pr_size_median": round(median_size, 1)}
-
-
-async def _get_pr_size(client: "GitHubClient", owner: str, repo: str, pr_number: int) -> int | None:
-    """
-    Get the total size (additions + deletions) for a PR.
-
-    Returns None if unable to fetch.
-    """
-    http_client = await client.get_client()
-
-    try:
-        response = await http_client.get(
-            f"/repos/{owner}/{repo}/pulls/{pr_number}",
-        )
-
-        if response.status_code == 200:
-            pr_data = response.json()
-            additions = pr_data.get("additions")
-            deletions = pr_data.get("deletions")
-            if additions is not None and deletions is not None:
-                return additions + deletions
-
-    except Exception as e:
-        logger.warning(
-            "pr_size_fetch_failed", pr_number=pr_number, owner=owner, repo=repo, error=str(e)
-        )
-
-    return None
+    return {"pr_size_median": round(statistics.median(sizes), 1)}

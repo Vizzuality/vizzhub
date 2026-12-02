@@ -17,13 +17,21 @@ from app.modules.scorecard.services.collectors.github.client import GitHubClient
 from app.modules.scorecard.services.collectors.github.deployment_frequency import (
     collect_deployment_frequency,
 )
+from app.modules.scorecard.services.collectors.github.pr_details import get_pr_details
 from app.modules.scorecard.services.collectors.github.pr_review import collect_pr_review
 from app.modules.scorecard.services.collectors.github.pr_size import collect_pr_size
 from app.modules.scorecard.services.collectors.github.review_turnaround import (
     collect_review_turnaround,
 )
+from app.modules.scorecard.services.collectors.github.utils import (
+    filter_target_branch_prs,
+    get_merged_prs,
+)
 from app.modules.scorecard.services.collectors.github.vulnerabilities import collect_vulnerabilities
 from app.modules.scorecard.services.collectors.models import GitHubCollectedMetrics
+
+REVIEW_PR_LIMIT = 500
+RECENT_PR_LIMIT = 100
 
 
 class GitHubCollector:
@@ -53,14 +61,26 @@ class GitHubCollector:
         period_start: date | None = kwargs.get("period_start")
         period_end: date | None = kwargs.get("period_end")
 
-        pr_review_data = await collect_pr_review(
-            self._client, repo_slug, period_start=period_start, period_end=period_end
+        # The three PR indicators share one listing and one fetch of per-PR details;
+        # review coverage looks at up to 500 PRs, size and turnaround at the latest 100.
+        owner, repo = self._client.validate_repo_slug(repo_slug)
+        prs = await get_merged_prs(
+            self._client,
+            owner,
+            repo,
+            max_results=REVIEW_PR_LIMIT,
+            period_start=period_start,
+            period_end=period_end,
         )
+        recent_prs = prs[:RECENT_PR_LIMIT]
+        details = await get_pr_details(self._client, owner, repo, filter_target_branch_prs(prs))
+
+        pr_review_data = await collect_pr_review(self._client, repo_slug, prs=prs, details=details)
         pr_size_data = await collect_pr_size(
-            self._client, repo_slug, period_start=period_start, period_end=period_end
+            self._client, repo_slug, prs=recent_prs, details=details
         )
         review_turnaround_data = await collect_review_turnaround(
-            self._client, repo_slug, period_start=period_start, period_end=period_end
+            self._client, repo_slug, prs=recent_prs, details=details
         )
         deployment_freq_data = await collect_deployment_frequency(
             self._client, repo_slug, period_start=period_start, period_end=period_end

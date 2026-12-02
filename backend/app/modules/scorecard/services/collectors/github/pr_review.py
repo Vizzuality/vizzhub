@@ -31,14 +31,11 @@ Edge Cases:
 == END SPEC ==
 """
 
-import asyncio
 from datetime import date
 from typing import TYPE_CHECKING
 
-import structlog
-
+from app.modules.scorecard.services.collectors.github.pr_details import PrDetails, get_pr_details
 from app.modules.scorecard.services.collectors.github.utils import (
-    MAX_CONCURRENT_REQUESTS,
     filter_target_branch_prs,
     get_merged_prs,
 )
@@ -46,14 +43,14 @@ from app.modules.scorecard.services.collectors.github.utils import (
 if TYPE_CHECKING:
     from app.modules.scorecard.services.collectors.github.client import GitHubClient
 
-logger = structlog.get_logger()
-
 
 async def collect_pr_review(
     client: "GitHubClient",
     repo_slug: str,
     period_start: date | None = None,
     period_end: date | None = None,
+    prs: list[dict] | None = None,
+    details: dict[int, PrDetails] | None = None,
 ) -> dict:
     """
     Collect PR review metrics from GitHub.
@@ -63,24 +60,19 @@ async def collect_pr_review(
         repo_slug: Repository in "owner/repo" format
         period_start: Optional start date for punctual filtering (inclusive)
         period_end: Optional end date to filter PRs merged by this date
+        prs: Merged PRs already listed by the caller (fetched when omitted)
+        details: Per-PR details already fetched by the caller (fetched when omitted)
 
     Returns:
         dict with prs_without_review, total_merged_prs, pr_review_ratio
     """
     owner, repo = client.validate_repo_slug(repo_slug)
 
-    merged_prs = await get_merged_prs(
-        client, owner, repo, max_results=500, period_start=period_start, period_end=period_end
-    )
-
-    if not merged_prs:
-        return {
-            "prs_without_review": 0,
-            "total_merged_prs": 0,
-            "pr_review_ratio": None,
-        }
-
-    target_prs = filter_target_branch_prs(merged_prs)
+    if prs is None:
+        prs = await get_merged_prs(
+            client, owner, repo, max_results=500, period_start=period_start, period_end=period_end
+        )
+    target_prs = filter_target_branch_prs(prs)
 
     if not target_prs:
         return {
@@ -89,45 +81,14 @@ async def collect_pr_review(
             "pr_review_ratio": None,
         }
 
-    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
-
-    async def check_review_with_semaphore(pr_number: int) -> bool:
-        async with semaphore:
-            return await _pr_has_review(client, owner, repo, pr_number)
-
-    review_results = await asyncio.gather(
-        *[check_review_with_semaphore(pr["number"]) for pr in target_prs]
-    )
+    if details is None:
+        details = await get_pr_details(client, owner, repo, target_prs)
 
     total = len(target_prs)
-    with_review = sum(1 for has_review in review_results if has_review)
-    without_review = total - with_review
-    ratio = (with_review / total) if total > 0 else None
-
+    # An unreadable review list counts as unreviewed, as it always has.
+    with_review = sum(1 for pr in target_prs if details[pr["number"]].reviewed)
     return {
-        "prs_without_review": without_review,
+        "prs_without_review": total - with_review,
         "total_merged_prs": total,
-        "pr_review_ratio": ratio,
+        "pr_review_ratio": with_review / total,
     }
-
-
-async def _pr_has_review(client: "GitHubClient", owner: str, repo: str, pr_number: int) -> bool:
-    """Check if a PR has at least one review."""
-    http_client = await client.get_client()
-
-    try:
-        response = await http_client.get(
-            f"/repos/{owner}/{repo}/pulls/{pr_number}/reviews",
-            params={"per_page": 1},
-        )
-
-        if response.status_code == 200:
-            reviews = response.json()
-            return len(reviews) > 0
-
-    except Exception as e:
-        logger.warning(
-            "pr_review_check_failed", pr_number=pr_number, owner=owner, repo=repo, error=str(e)
-        )
-
-    return False

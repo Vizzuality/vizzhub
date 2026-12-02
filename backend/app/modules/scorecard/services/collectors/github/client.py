@@ -53,6 +53,11 @@ class GitHubClient:
 
         return await IntegrationTokenService.get_token(self._db, "github")
 
+    @property
+    def db(self) -> AsyncSession | None:
+        """Session used for the token and for caching collected data."""
+        return self._db
+
     async def get_client(self) -> httpx.AsyncClient:
         """Get the authenticated HTTP client (public method)."""
         return await self._get_client()
