@@ -30,16 +30,21 @@ async def get_evm_from_tracker(
     db: AsyncSession,
     start_date: date | None = None,
     end_date: date | None = None,
+    as_of: date | None = None,
 ) -> TrackerEVMData:
-    """Compute EVM fields from tracker data for a project.
+    """Compute EVM fields from tracker data for a project, as known on ``as_of``.
 
-    - cost_to_date: total staff + non-staff costs
-    - percent_completed: latest progress report percentage (0-1)
-    - percent_planned: linear interpolation of project timeline (0-1)
+    - cost_to_date: staff + non-staff costs of periods up to ``as_of``
+    - percent_completed: latest progress report percentage (0-1) up to ``as_of``
+    - percent_planned: linear interpolation of project timeline at ``as_of`` (0-1)
+
+    ``as_of`` defaults to today; a past month's snapshot passes its last day so it
+    does not take later costs and progress.
     """
-    cost = await _get_total_cost(project_id, db)
-    progress = await _get_latest_progress(project_id, db)
-    planned = _calculate_expected_progress(start_date, end_date)
+    as_of = as_of or date.today()
+    cost = await _get_total_cost(project_id, db, as_of)
+    progress = await _get_latest_progress(project_id, db, as_of)
+    planned = _calculate_expected_progress(start_date, end_date, as_of)
 
     return TrackerEVMData(
         cost_to_date=cost,
@@ -48,13 +53,15 @@ async def get_evm_from_tracker(
     )
 
 
-async def _get_total_cost(project_id: UUID, db: AsyncSession) -> float | None:
-    """Sum of staff + non-staff costs across all periods."""
+async def _get_total_cost(project_id: UUID, db: AsyncSession, as_of: date) -> float | None:
+    """Sum of staff + non-staff costs across periods up to ``as_of``."""
     staff_result = await db.execute(
         select(func.coalesce(func.sum(ReportPartDB.cost), 0))
         .join(ReportDB, ReportPartDB.report_id == ReportDB.id)
+        .join(ReportingPeriodDB, ReportDB.reporting_period_id == ReportingPeriodDB.id)
         .where(
             ReportPartDB.project_id == project_id,
+            ReportingPeriodDB.date <= as_of,
             ReportDB.estimated.is_(False),
             ReportPartDB.percentage.isnot(None),
             ReportPartDB.percentage > 0,
@@ -63,9 +70,9 @@ async def _get_total_cost(project_id: UUID, db: AsyncSession) -> float | None:
     staff = float(staff_result.scalar_one())
 
     non_staff_result = await db.execute(
-        select(func.coalesce(func.sum(NonStaffCostDB.cost), 0)).where(
-            NonStaffCostDB.project_id == project_id
-        )
+        select(func.coalesce(func.sum(NonStaffCostDB.cost), 0))
+        .join(ReportingPeriodDB, NonStaffCostDB.reporting_period_id == ReportingPeriodDB.id)
+        .where(NonStaffCostDB.project_id == project_id, ReportingPeriodDB.date <= as_of)
     )
     non_staff = float(non_staff_result.scalar_one())
 
@@ -73,12 +80,12 @@ async def _get_total_cost(project_id: UUID, db: AsyncSession) -> float | None:
     return total if total > 0 else None
 
 
-async def _get_latest_progress(project_id: UUID, db: AsyncSession) -> float | None:
-    """Get the latest progress report percentage (0-1) for a project."""
+async def _get_latest_progress(project_id: UUID, db: AsyncSession, as_of: date) -> float | None:
+    """Get the latest progress report percentage (0-1) up to ``as_of``."""
     result = await db.execute(
         select(ProgressReportDB.percentage)
         .join(ReportingPeriodDB)
-        .where(ProgressReportDB.project_id == project_id)
+        .where(ProgressReportDB.project_id == project_id, ReportingPeriodDB.date <= as_of)
         .order_by(ReportingPeriodDB.date.desc())
         .limit(1)
     )
@@ -89,8 +96,9 @@ async def _get_latest_progress(project_id: UUID, db: AsyncSession) -> float | No
 def _calculate_expected_progress(
     start_date: date | None,
     end_date: date | None,
+    as_of: date,
 ) -> float | None:
-    """Linear interpolation of project timeline: (today - start) / (end - start)."""
+    """Linear interpolation of project timeline: (as_of - start) / (end - start)."""
     if not start_date or not end_date:
         return None
 
@@ -98,7 +106,7 @@ def _calculate_expected_progress(
     if total_days <= 0:
         return None
 
-    elapsed = (date.today() - start_date).days
+    elapsed = (as_of - start_date).days
     return max(0.0, min(1.0, elapsed / total_days))
 
 
@@ -109,11 +117,12 @@ async def inject_evm_into_preserved(
     budget: float | None,
     start_date: date | None,
     end_date: date | None,
+    as_of: date | None = None,
 ) -> None:
     """Inject budget_total and tracker EVM fields into a preserved-fields dict."""
     if budget is not None:
         preserved["budget_total"] = budget
-    tracker_evm = await get_evm_from_tracker(project_id, db, start_date, end_date)
+    tracker_evm = await get_evm_from_tracker(project_id, db, start_date, end_date, as_of)
     for field in ("cost_to_date", "percent_completed", "percent_planned"):
         value = getattr(tracker_evm, field)
         if value is not None:

@@ -242,18 +242,17 @@ async def capture_period(
         db, project_id, year, month
     )
 
-    # Inject budget_total and tracker EVM fields
-    budget = float(project.budget) if project.budget is not None else None
-    await inject_evm_into_preserved(
-        preserved, project_id, db, budget, project.start_date, project.end_date
-    )
-
     # Define date ranges
     # When called without year/month (e.g., from "Collect Metrics" button), use today as end date
     # When called with specific year/month (e.g., historical capture), use last day of that month
     month_start = _first_day_of_month(year, month)
     month_end = today if use_today_as_end else _last_day_of_month(year, month)
     project_start = project.start_date
+
+    budget = float(project.budget) if project.budget is not None else None
+    await inject_evm_into_preserved(
+        preserved, project_id, db, budget, project.start_date, project.end_date, as_of=month_end
+    )
 
     # === PUNCTUAL: Collect and store for just this month ===
     punctual_jira, punctual_github = await asyncio.gather(

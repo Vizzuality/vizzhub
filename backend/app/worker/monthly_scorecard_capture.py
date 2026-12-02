@@ -126,7 +126,13 @@ async def monthly_scorecard_capture(ctx: dict) -> dict:
                 # Inject budget_total and tracker EVM fields
                 budget = float(project.budget) if project.budget is not None else None
                 await inject_evm_into_preserved(
-                    preserved, project.id, db, budget, project.start_date, project.end_date
+                    preserved,
+                    project.id,
+                    db,
+                    budget,
+                    project.start_date,
+                    project.end_date,
+                    as_of=month_end,
                 )
 
                 punctual_jira = await _collect_from_jira(db, project, month_start, month_end)

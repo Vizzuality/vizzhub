@@ -66,6 +66,7 @@ async def capture_history_task(
     )
     from app.modules.scorecard.models.metrics import SnapshotType
     from app.modules.scorecard.services.metrics_service import MetricsService
+    from app.modules.tracker.public import inject_evm_into_preserved
 
     db = ctx["db"]
     job_uuid = UUID(job_id)
@@ -107,6 +108,15 @@ async def capture_history_task(
 
                 preserved = await MetricsService.get_manual_fields_for_historical_capture(
                     db, project_uuid, year, month
+                )
+                await inject_evm_into_preserved(
+                    preserved,
+                    project_uuid,
+                    db,
+                    float(project.budget) if project.budget is not None else None,
+                    project.start_date,
+                    project.end_date,
+                    as_of=month_end,
                 )
 
                 punctual_jira = await _collect_from_jira(db, project, month_start, month_end)
