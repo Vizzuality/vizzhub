@@ -36,7 +36,7 @@ const mockRecord: GlobalMetricsRecord = {
     mttr_hours: makeIndicatorValue(0.70),
     governance_compliance: makeIndicatorValue(0.95),
     lead_time_days: makeIndicatorValue(0.65),
-    deployment_frequency: makeIndicatorValue(0.80),
+    deployment_frequency: makeIndicatorValue(0.043),
     change_failure_rate: makeIndicatorValue(0.88),
     commitment_reliability: makeIndicatorValue(0.72),
     pr_review_ratio: makeIndicatorValue(0.91),
@@ -150,6 +150,13 @@ describe('ScorecardTable', () => {
     expect(screen.getByText('82')).toBeInTheDocument();
     // spi indicator: 0.92 -> rounded to 1 decimal = 0.9 (multiple indicators may share this value)
     expect(screen.getAllByText('0.9').length).toBeGreaterThan(0);
+  });
+
+  it('keeps small non-zero indicators visible instead of rounding them to 0', () => {
+    renderTable();
+
+    // deployment_frequency 0.043 deploys/day would round to 0 at one decimal
+    expect(screen.getByText('0.043')).toBeInTheDocument();
   });
 
   it('collapses and expands dimensions', async () => {

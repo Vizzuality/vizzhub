@@ -1,6 +1,6 @@
-"""Tests for GitHub Deployment Frequency collector."""
+"""Deployment frequency counts production deployments from the GitHub Deployments API."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -8,132 +8,151 @@ import pytest
 from app.modules.scorecard.services.collectors.github.deployment_frequency import (
     LOOKBACK_DAYS,
     collect_deployment_frequency,
+    is_production_environment,
 )
-from app.modules.scorecard.services.collectors.github.utils import get_releases
 
 
-def make_release(days_ago: int, draft: bool = False, prerelease: bool = False) -> dict:
-    """Helper to create a release dict."""
-    published = datetime.now(UTC) - timedelta(days=days_ago)
-    return {
-        "id": days_ago,
-        "tag_name": f"v1.0.{days_ago}",
-        "published_at": published.isoformat(),
-        "draft": draft,
-        "prerelease": prerelease,
-    }
+def _deployment(sha: str, created: datetime) -> dict:
+    return {"sha": sha, "created_at": created.isoformat().replace("+00:00", "Z")}
 
 
-class TestCollectDeploymentFrequency:
-    @pytest.mark.asyncio
-    async def test_returns_zero_when_no_releases(self, mock_github_client) -> None:
-        """Should return 0 frequency when no releases exist."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: [])
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
+def _http(environments: list[str], deployments: dict[str, list[dict]]) -> AsyncMock:
+    async def get(url: str, params: dict | None = None) -> MagicMock:
+        if url.endswith("/environments"):
+            body = {"environments": [{"name": n} for n in environments]}
+            return MagicMock(status_code=200, json=lambda: body)
+        if url.endswith("/deployments"):
+            page = (params or {}).get("page", 1)
+            items = deployments.get(params["environment"], []) if page == 1 else []
+            return MagicMock(status_code=200, json=lambda: items)
+        return MagicMock(status_code=404, json=lambda: {})
 
-        result = await collect_deployment_frequency(mock_github_client, "owner/repo")
-
-        assert result["deployment_frequency"] == pytest.approx(0.0)
-        assert result["release_count_90d"] == 0
-
-    @pytest.mark.asyncio
-    async def test_calculates_frequency_correctly(self, mock_github_client) -> None:
-        """Should calculate releases per day correctly."""
-        mock_http = AsyncMock()
-        # 10 releases in 90-day window
-        releases = [make_release(i * 9) for i in range(10)]  # Every 9 days
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: releases)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await collect_deployment_frequency(mock_github_client, "owner/repo")
-
-        assert result["release_count_90d"] == 10
-        assert result["deployment_frequency"] == pytest.approx(10 / LOOKBACK_DAYS, rel=0.01)
-
-    @pytest.mark.asyncio
-    async def test_excludes_draft_releases(self, mock_github_client) -> None:
-        """Should exclude draft releases from count."""
-        mock_http = AsyncMock()
-        releases = [
-            make_release(10, draft=False),
-            make_release(20, draft=True),  # Should be excluded
-            make_release(30, draft=False),
-        ]
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: releases)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await collect_deployment_frequency(mock_github_client, "owner/repo")
-
-        assert result["release_count_90d"] == 2  # Only non-draft
-
-    @pytest.mark.asyncio
-    async def test_includes_prereleases(self, mock_github_client) -> None:
-        """Should include prereleases in count by default."""
-        mock_http = AsyncMock()
-        releases = [
-            make_release(10, prerelease=False),
-            make_release(20, prerelease=True),
-            make_release(30, prerelease=True),
-        ]
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: releases)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await collect_deployment_frequency(mock_github_client, "owner/repo")
-
-        assert result["release_count_90d"] == 3  # All included
-
-    @pytest.mark.asyncio
-    async def test_filters_releases_outside_window(self, mock_github_client) -> None:
-        """Should only count releases within 90-day window."""
-        mock_http = AsyncMock()
-        releases = [
-            make_release(30),  # Within window
-            make_release(60),  # Within window
-            make_release(100),  # Outside window
-            make_release(120),  # Outside window
-        ]
-        mock_http.get.return_value = MagicMock(status_code=200, json=lambda: releases)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
-
-        result = await collect_deployment_frequency(mock_github_client, "owner/repo")
-
-        assert result["release_count_90d"] == 2
+    http = AsyncMock()
+    http.get.side_effect = get
+    return http
 
 
-class TestGetReleases:
-    @pytest.mark.asyncio
-    async def test_handles_api_error(self, mock_github_client) -> None:
-        """Should return empty list on API error."""
-        mock_http = AsyncMock()
-        mock_http.get.return_value = MagicMock(status_code=500)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("production", True),
+        ("Production", True),
+        ("PROD-forest-innovation-platform", True),
+        ("CRIB / production", True),
+        ("staging", False),
+        ("Preview", False),
+        ("FACT (FHWPC) / fhwpc-platform-pr-1289", False),
+        ("CRIB / climate_risk_index_for_bio-pr-83", False),
+    ],
+)
+def test_production_environment_detection(name: str, expected: bool) -> None:
+    assert is_production_environment(name) is expected
 
-        result = await get_releases(mock_github_client, "owner", "repo")
 
-        assert result == []
+@pytest.mark.asyncio
+async def test_counts_each_commit_once_across_platforms_and_jobs(mock_github_client) -> None:
+    # The same commit lands on Vercel and Railway, and a workflow with several
+    # environment jobs records one deployment per job: one deploy, not five.
+    day = datetime(2026, 11, 10, 10, tzinfo=UTC)
+    http = _http(
+        ["Production", "CRIB / production", "staging"],
+        {
+            "Production": [_deployment("aaa", day), _deployment("bbb", day + timedelta(days=2))],
+            "CRIB / production": [
+                _deployment("aaa", day),
+                _deployment("aaa", day + timedelta(minutes=3)),
+                _deployment("aaa", day + timedelta(minutes=5)),
+            ],
+            "staging": [_deployment("zzz", day)],
+        },
+    )
+    mock_github_client.get_client = AsyncMock(return_value=http)
 
-    @pytest.mark.asyncio
-    async def test_handles_pagination(self, mock_github_client) -> None:
-        """Should handle paginated results."""
-        mock_http = AsyncMock()
-        # First page returns 100 releases, second page returns 50
-        first_page = [make_release(i) for i in range(100)]
-        second_page = [make_release(i + 100) for i in range(50)]
+    result = await collect_deployment_frequency(
+        mock_github_client, "owner/repo", date(2026, 11, 1), date(2026, 11, 30)
+    )
 
-        call_count = [0]
+    assert result["release_count_90d"] == 2
+    assert result["deployment_frequency"] == pytest.approx(2 / 30, rel=0.01)
 
-        def mock_get(url, **kwargs):
-            page = kwargs.get("params", {}).get("page", 1)
-            if page == 1:
-                return MagicMock(status_code=200, json=lambda: first_page)
-            else:
-                return MagicMock(status_code=200, json=lambda: second_page)
 
-        mock_http.get = AsyncMock(side_effect=mock_get)
-        mock_github_client.get_client = AsyncMock(return_value=mock_http)
+@pytest.mark.asyncio
+async def test_redeploying_a_commit_on_another_day_counts_again(mock_github_client) -> None:
+    day = datetime(2026, 11, 10, tzinfo=UTC)
+    http = _http(
+        ["production"],
+        {"production": [_deployment("aaa", day), _deployment("aaa", day + timedelta(days=4))]},
+    )
+    mock_github_client.get_client = AsyncMock(return_value=http)
 
-        result = await get_releases(mock_github_client, "owner", "repo")
+    result = await collect_deployment_frequency(
+        mock_github_client, "owner/repo", date(2026, 11, 1), date(2026, 11, 30)
+    )
 
-        # Should have fetched multiple pages
-        assert len(result) >= 100
+    assert result["release_count_90d"] == 2
+
+
+@pytest.mark.asyncio
+async def test_ignores_deployments_outside_the_period(mock_github_client) -> None:
+    http = _http(
+        ["production"],
+        {
+            "production": [
+                _deployment("new", datetime(2026, 12, 2, tzinfo=UTC)),
+                _deployment("in", datetime(2026, 11, 15, tzinfo=UTC)),
+                _deployment("old", datetime(2026, 10, 31, tzinfo=UTC)),
+            ]
+        },
+    )
+    mock_github_client.get_client = AsyncMock(return_value=http)
+
+    result = await collect_deployment_frequency(
+        mock_github_client, "owner/repo", date(2026, 11, 1), date(2026, 11, 30)
+    )
+
+    assert result["release_count_90d"] == 1
+
+
+@pytest.mark.asyncio
+async def test_without_start_uses_a_lookback_window(mock_github_client) -> None:
+    now = datetime.now(UTC)
+    http = _http(
+        ["production"],
+        {
+            "production": [
+                _deployment("a", now - timedelta(days=10)),
+                _deployment("b", now - timedelta(days=LOOKBACK_DAYS + 5)),
+            ]
+        },
+    )
+    mock_github_client.get_client = AsyncMock(return_value=http)
+
+    result = await collect_deployment_frequency(mock_github_client, "owner/repo")
+
+    assert result["release_count_90d"] == 1
+    assert result["deployment_frequency"] == pytest.approx(1 / LOOKBACK_DAYS, rel=0.01)
+
+
+@pytest.mark.asyncio
+async def test_repo_without_production_environment_scores_zero(mock_github_client) -> None:
+    http = _http(["staging", "Preview"], {})
+    mock_github_client.get_client = AsyncMock(return_value=http)
+
+    result = await collect_deployment_frequency(
+        mock_github_client, "owner/repo", date(2026, 11, 1), date(2026, 11, 30)
+    )
+
+    assert result == {"deployment_frequency": 0.0, "release_count_90d": 0}
+
+
+@pytest.mark.asyncio
+async def test_unreadable_repo_leaves_the_indicator_missing(mock_github_client) -> None:
+    http = AsyncMock()
+    http.get.return_value = MagicMock(status_code=404, json=lambda: {})
+    mock_github_client.get_client = AsyncMock(return_value=http)
+
+    result = await collect_deployment_frequency(
+        mock_github_client, "owner/repo", date(2026, 11, 1), date(2026, 11, 30)
+    )
+
+    assert result["deployment_frequency"] is None

@@ -41,6 +41,12 @@ function scoreColor(value: number | null, level: ScoreLevel): string {
   return 'text-red-600 dark:text-red-400';
 }
 
+// One decimal hides rates like deploys per day (0.04) as 0; keep two significant digits there.
+function roundForDisplay(value: number): number {
+  const rounded = Math.round(value * 10) / 10;
+  return rounded === 0 && value !== 0 ? Number(value.toPrecision(2)) : rounded;
+}
+
 function extractValue(
   record: GlobalMetricsRecord,
   key: string,
@@ -60,7 +66,7 @@ function extractValue(
   const indicators = record.indicators as unknown as Record<string, { value: number | null; count: number }>;
   const entry = indicators[key];
   if (!entry || entry.count === 0) return null;
-  return entry.value === null ? null : Math.round(entry.value * 10) / 10;
+  return entry.value === null ? null : roundForDisplay(entry.value);
 }
 
 function getWeight(key: string, level: ScoreLevel, globalWeights: ScoringConfig['global_weights']): string {

@@ -106,8 +106,11 @@ INDICATOR_DEFINITIONS: dict[str, dict[str, str]] = {
     },
     "deployment_frequency": {
         "name": "Deployment Frequency",
-        "description": "Average releases per day over 90-day window (DORA metric).",
-        "formula": "release_count_90d / 90",
+        "description": (
+            "Production deploys per day (DORA metric), from GitHub Deployments to "
+            "production environments; a commit counts once per day across platforms."
+        ),
+        "formula": "distinct (sha, day) production deployments / days in period",
     },
     "test_maturity": {
         "name": "Test Maturity",
