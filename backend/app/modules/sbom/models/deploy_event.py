@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, String
+from sqlalchemy import BigInteger, DateTime, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -30,6 +30,18 @@ class SbomDeployEventDB(Base):
     )
     # Components without an SBOM when status is missing; empty means none arrived.
     missing_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # Environment name as GitHub sent it; `environment` holds the resolved kind.
+    raw_environment: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # action | collector
+    collection_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="action", server_default="action"
+    )
+    expected_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # Component name -> failed collector attempts.
+    collector_attempts: Mapped[dict[str, int]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    collector_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

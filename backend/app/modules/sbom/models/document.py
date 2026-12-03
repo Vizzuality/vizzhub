@@ -61,6 +61,10 @@ class SbomDocumentDB(Base):
     # Every component the uploading run meant to send (X-Sbom-Expected-Components),
     # so a deploy with one failed image is not counted as covered. None: older action.
     expected_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # exact | rebuilt | approximated
+    fidelity: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="exact", server_default="exact"
+    )
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -9,6 +9,9 @@ EnvironmentKind = Literal["production", "staging"]
 PLATFORM_COMPONENT = "platform"
 
 ENVIRONMENT_KINDS: tuple[EnvironmentKind, ...] = ("production", "staging")
+FIDELITIES = ("exact", "rebuilt", "approximated")
+MAPPING_TARGETS = ("production", "staging", "ignored")
+COLLECTION_MODES = ("action", "collector")
 _SUFFIXED = {kind: re.compile(rf"{kind}-[a-z0-9][a-z0-9-]*") for kind in ENVIRONMENT_KINDS}
 
 
