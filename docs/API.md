@@ -1216,7 +1216,8 @@ The coverage check is per component: a deploy is `ok` when every component liste
 `X-Sbom-Expected-Components` by its uploads has an image or source SBOM for that commit and
 environment. A partial upload stays `missing` and the event records the components that failed
 (`missing_components`, also in the Slack alert); a later re-run that uploads them flips it to `ok`.
-Uploads without the header (older action versions) only count themselves. The generated
+Uploads without the header (older action versions) only count themselves.
+Collector-mode deploys wait 3 hours (action deploys 30 minutes) before they count as `missing`; they expect the components recorded on the deploy event or, failing that, the project's configured collector components, and a document of any fidelity covers a component. The generated
 platform-services document does not count: a deploy that uploaded only that document stays `missing`.
 
 ### Read endpoints
@@ -1226,9 +1227,9 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sbom/search?q=<package>[&include_history=false&include_staging=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. Production environments only unless `include_staging=true` (independent of `include_history`); hits carry `environment_kind`. `400` on an invalid query. |
-| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`) for production, plus `staging_status`, `staging_last_deploy_at` and `staging_last_sbom_at` (null when the project has no staging deploys or SBOMs). Platform-services documents are not counted as SBOMs. |
-| GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment, production first, then staging (`environment_kind`). |
-| GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200). |
+| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`) for production, plus `staging_status`, `staging_last_deploy_at` and `staging_last_sbom_at` (null when the project has no staging deploys or SBOMs), and `fidelity` (`exact`, `rebuilt` or `approximated`): the least exact fidelity among the project's current production documents, `null` when it has none. Platform-services documents are not counted as SBOMs. |
+| GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment, production first, then staging (`environment_kind`). Each document carries `fidelity`: `exact` (action uploads), `rebuilt` (collector rebuilt the deployed image's recipe) or `approximated` (collector rebuilt from the deploy commit without an exact match). |
+| GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200), same fields including `fidelity`. |
 | GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
 | GET | `/sbom/documents/{document_id}/download[?format=cyclonedx\|spdx]` | One document as JSON (CycloneDX as received, or converted to SPDX 2.3). `404` / `502` (stored file unavailable). |
 | GET | `/sbom/projects/{project_id}/download[?format=cyclonedx\|spdx]` | ZIP of the project's current production documents (staging excluded; download a staging document individually). `404` / `502`. |

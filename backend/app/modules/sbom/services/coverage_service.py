@@ -14,12 +14,13 @@ from app.modules.sbom.models import (
     SbomDocumentProjectDB,
     SbomRepositoryDB,
 )
-from app.modules.sbom.schemas import CoverageRow
+from app.modules.sbom.schemas import CoverageRow, Fidelity
 from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.environments import (
     PLATFORM_COMPONENT,
     EnvironmentKind,
     classify_environment,
+    environment_kind_clause,
 )
 
 
@@ -61,6 +62,28 @@ async def _load_last_sbom(db: AsyncSession) -> dict[tuple[UUID, EnvironmentKind]
     return last_sbom
 
 
+# Least exact last: the coverage row reports the worst fidelity among current documents.
+_FIDELITY_RANK: dict[str, int] = {"exact": 0, "rebuilt": 1, "approximated": 2}
+
+
+async def _load_fidelity(db: AsyncSession) -> dict[UUID, Fidelity]:
+    rows = await db.execute(
+        select(SbomDocumentProjectDB.project_id, SbomDocumentDB.fidelity)
+        .join(SbomDocumentDB, SbomDocumentDB.id == SbomDocumentProjectDB.document_id)
+        .where(
+            SbomDocumentProjectDB.is_current.is_(True),
+            SbomDocumentDB.component != PLATFORM_COMPONENT,
+            environment_kind_clause(SbomDocumentDB.environment, "production"),
+        )
+    )
+    worst: dict[UUID, Fidelity] = {}
+    for project_id, fidelity in rows.tuples().all():
+        current = worst.get(project_id)
+        if current is None or _FIDELITY_RANK[fidelity] > _FIDELITY_RANK[current]:
+            worst[project_id] = fidelity
+    return worst
+
+
 async def _load_last_events(
     db: AsyncSession,
 ) -> dict[tuple[str, EnvironmentKind], SbomDeployEventDB]:
@@ -100,6 +123,7 @@ def _build_row(
     by_previous: dict[str, SbomRepositoryDB],
     last_sbom: dict[tuple[UUID, EnvironmentKind], datetime],
     last_event: dict[tuple[str, EnvironmentKind], SbomDeployEventDB],
+    fidelity: dict[UUID, Fidelity],
 ) -> CoverageRow:
     repo_name = project.github_repo or ""
     key = repo_name.lower()
@@ -121,6 +145,7 @@ def _build_row(
         staging_status=_staging_status(staging_deploy, staging_sbom),
         staging_last_deploy_at=staging_deploy.deployed_at if staging_deploy else None,
         staging_last_sbom_at=staging_sbom,
+        fidelity=fidelity.get(project.id),
     )
 
 
@@ -131,4 +156,5 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
     by_name = {r.full_name.lower(): r for r in repos}
     by_previous = {r.previous_full_name.lower(): r for r in repos if r.previous_full_name}
     last_event = await _load_last_events(db)
-    return [_build_row(p, by_name, by_previous, last_sbom, last_event) for p in projects]
+    fidelity = await _load_fidelity(db)
+    return [_build_row(p, by_name, by_previous, last_sbom, last_event, fidelity) for p in projects]

@@ -9,11 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.modules.sbom.models import SbomCollectorComponentDB, SbomDeployEventDB, SbomDocumentDB
 from app.modules.sbom.schemas import CollectorJob, CollectorJobComponent
+from app.modules.sbom.services.collector_components import configured_components, wanted_components
 from app.modules.sbom.services.deploy_check import LOOKBACK
 from app.modules.sbom.services.environments import PLATFORM_COMPONENT
 from app.modules.sbom.services.ingest_service import IngestRejectedError
 from app.modules.sbom.services.oidc import OidcClaims
-from app.modules.sbom.services.repositories import find_projects_for_repo
 
 MAX_ATTEMPTS = 3
 MAX_ERROR_CHARS = 2000
@@ -36,30 +36,6 @@ def require_collector(claims: OidcClaims) -> None:
         raise IngestRejectedError(403, "not_collector")
 
 
-async def _configured(
-    db: AsyncSession, event: SbomDeployEventDB
-) -> dict[str, SbomCollectorComponentDB]:
-    projects = await find_projects_for_repo(db, event.repository_id, event.repository_full_name)
-    if not projects:
-        return {}
-    rows = await db.execute(
-        select(SbomCollectorComponentDB)
-        .where(SbomCollectorComponentDB.project_id.in_([p.id for p in projects]))
-        .order_by(SbomCollectorComponentDB.name, SbomCollectorComponentDB.created_at)
-    )
-    configured: dict[str, SbomCollectorComponentDB] = {}
-    for row in rows.scalars():
-        configured.setdefault(row.name, row)
-    return configured
-
-
-def wanted_components(
-    event: SbomDeployEventDB, configured: dict[str, SbomCollectorComponentDB]
-) -> list[str]:
-    """Components a collector-mode deploy should carry an SBOM for."""
-    return list(event.expected_components or sorted(configured))
-
-
 async def collector_event(db: AsyncSession, event_id: UUID) -> SbomDeployEventDB:
     event = await db.get(SbomDeployEventDB, event_id)
     if event is None:
@@ -72,7 +48,7 @@ async def collector_event(db: AsyncSession, event_id: UUID) -> SbomDeployEventDB
 async def expected_for_upload(
     db: AsyncSession, event: SbomDeployEventDB, component: str
 ) -> list[str]:
-    wanted = wanted_components(event, await _configured(db, event))
+    wanted = wanted_components(event, await configured_components(db, event))
     if component not in wanted:
         raise IngestRejectedError(400, "unexpected_component")
     return wanted
@@ -139,7 +115,7 @@ async def pending_jobs(db: AsyncSession, now: datetime, limit: int) -> list[Coll
     )
     jobs: list[CollectorJob] = []
     for event in result.scalars():
-        configured = await _configured(db, event)
+        configured = await configured_components(db, event)
         wanted = wanted_components(event, configured)
         uploaded = await _uploaded(db, event)
         attempts = event.collector_attempts or {}

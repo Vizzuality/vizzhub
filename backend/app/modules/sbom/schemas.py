@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.modules.sbom.services.environments import EnvironmentKind
 
+Fidelity = Literal["exact", "rebuilt", "approximated"]
+
 
 class IngestResult(BaseModel):
     document_id: UUID
@@ -61,6 +63,7 @@ class DocumentSummary(BaseModel):
     counts_by_type: dict[str, int]
     licenses: list[dict[str, Any]]
     is_current: bool
+    fidelity: Fidelity
 
 
 class ComponentOut(BaseModel):
@@ -89,6 +92,7 @@ class CoverageRow(BaseModel):
     staging_status: Literal["ok", "missing", "never"] | None
     staging_last_deploy_at: datetime | None
     staging_last_sbom_at: datetime | None
+    fidelity: Fidelity | None
 
 
 def _blank_to_none(value: str | None) -> str | None:

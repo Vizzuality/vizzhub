@@ -179,6 +179,7 @@ def _summary(document: SbomDocumentDB, is_current: bool) -> DocumentSummary:
         counts_by_type=document.counts_by_type,
         licenses=document.licenses,
         is_current=is_current,
+        fidelity=document.fidelity,
     )
 
 

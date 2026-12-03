@@ -12,7 +12,7 @@ from app.modules.notifications.models.slack import (
     MessageTemplateDB,
     ScheduledJobRunDB,
 )
-from app.modules.sbom.models import SbomDocumentDB, SbomRepositoryDB
+from app.modules.sbom.models import SbomCollectorComponentDB, SbomDocumentDB, SbomRepositoryDB
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.services.deploy_check import check_pending_deploys
 from app.worker import check_sbom_coverage as job
@@ -58,7 +58,10 @@ async def _event(
 
 
 async def _document(
-    db: AsyncSession, component: str = "api", expected: list[str] | None = None
+    db: AsyncSession,
+    component: str = "api",
+    expected: list[str] | None = None,
+    fidelity: str = "exact",
 ) -> None:
     if await db.get(SbomRepositoryDB, REPO_ID) is None:
         db.add(SbomRepositoryDB(repository_id=REPO_ID, full_name=REPO))
@@ -80,6 +83,7 @@ async def _document(
             counts_by_type={},
             licenses=[],
             expected_components=expected,
+            fidelity=fidelity,
         )
     )
     await db.flush()
@@ -432,3 +436,77 @@ async def test_worker_stores_checked_events_not_notified(
     assert job_run is not None
     assert job_run.projects_checked == 2
     assert job_run.alerts_sent == 1
+
+
+async def _collector_event(
+    db: AsyncSession, deployed_ago: timedelta, expected: list[str] | None = None
+) -> SbomDeployEventDB:
+    event = await _event(db, deployed_ago)
+    event.collection_mode = "collector"
+    event.expected_components = expected
+    await db.flush()
+    return event
+
+
+@pytest.mark.asyncio
+async def test_collector_event_stays_pending_inside_collector_grace(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    event = await _collector_event(db_session, timedelta(hours=2))
+    result = await check_pending_deploys(db_session, NOW)
+    assert result.missing == []
+    assert event.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_collector_event_without_documents_is_missing_after_grace(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    event = await _collector_event(db_session, timedelta(hours=4))
+    missing = (await check_pending_deploys(db_session, NOW)).missing
+    assert [m.event for m in missing] == [event]
+    assert event.status == "missing"
+
+
+@pytest.mark.asyncio
+async def test_collector_event_covered_by_approximated_document(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    project = await _project(db_session)
+    db_session.add(SbomCollectorComponentDB(project_id=project.id, name="api"))
+    event = await _collector_event(db_session, timedelta(hours=4))
+    await _document(db_session, "api", fidelity="approximated")
+    result = await check_pending_deploys(db_session, NOW)
+    assert result.missing == []
+    assert event.status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_collector_event_missing_configured_component(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    project = await _project(db_session)
+    db_session.add_all(
+        [
+            SbomCollectorComponentDB(project_id=project.id, name="api"),
+            SbomCollectorComponentDB(project_id=project.id, name="worker"),
+        ]
+    )
+    event = await _collector_event(db_session, timedelta(hours=4))
+    await _document(db_session, "api", fidelity="rebuilt")
+    await check_pending_deploys(db_session, NOW)
+    assert event.status == "missing"
+    assert event.missing_components == ["worker"]
+
+
+@pytest.mark.asyncio
+async def test_collector_event_with_declared_components_is_ok(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    event = await _collector_event(db_session, timedelta(hours=4), expected=["client"])
+    await _document(db_session, "client", fidelity="rebuilt")
+    await check_pending_deploys(db_session, NOW)
+    assert event.status == "ok"

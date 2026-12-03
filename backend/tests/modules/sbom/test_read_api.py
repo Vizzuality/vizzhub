@@ -73,6 +73,7 @@ async def _document(
     received_at: datetime = NOW,
     repo: SbomRepositoryDB | None = None,
     environment: str = "production",
+    fidelity: str = "exact",
 ) -> SbomDocumentDB:
     repo = repo or await _repo(db, f"acme/doc{_next()}")
     n = _next()
@@ -93,6 +94,7 @@ async def _document(
         counts_by_type={"library": len(components or [])},
         licenses=[],
         received_at=received_at,
+        fidelity=fidelity,
     )
     db.add(document)
     await db.flush()
@@ -631,3 +633,32 @@ async def test_project_zip_is_production_only(
             f"{project.code}-api-production-{prod.commit_sha[:7]}.cdx.json"
         ]
     assert single.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_coverage_reports_least_exact_fidelity(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    mixed = await _project(db_session, name="a-mixed")
+    exact = await _project(db_session, name="b-exact")
+    await _project(db_session, name="c-none")
+    await _document(db_session, mixed, component="api", fidelity="exact")
+    await _document(db_session, mixed, component="worker", fidelity="rebuilt")
+    await _document(db_session, mixed, component="web", fidelity="approximated", current=False)
+    await _document(db_session, exact, component="api")
+
+    rows = {r["project_name"]: r for r in (await client.get("/api/sbom/coverage")).json()}
+
+    assert rows["a-mixed"]["fidelity"] == "rebuilt"
+    assert rows["b-exact"]["fidelity"] == "exact"
+    assert rows["c-none"]["fidelity"] is None
+
+
+@pytest.mark.asyncio
+async def test_project_current_summary_includes_fidelity(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session)
+    await _document(db_session, project, fidelity="approximated")
+    body = (await client.get(f"/api/sbom/projects/{project.id}")).json()
+    assert body[0]["fidelity"] == "approximated"

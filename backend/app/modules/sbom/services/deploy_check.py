@@ -12,10 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.models.document import SbomDocumentDB
+from app.modules.sbom.services.collector_components import (
+    configured_components,
+    wanted_components,
+)
 from app.modules.sbom.services.environments import PLATFORM_COMPONENT, environment_kind_clause
 from app.modules.sbom.services.repositories import find_projects_for_repo
 
 GRACE = timedelta(minutes=30)
+# The collector rebuilds images after the deploy, so it needs longer than an action run.
+COLLECTOR_GRACE = timedelta(hours=3)
 LOOKBACK = timedelta(days=2)
 
 
@@ -38,7 +44,9 @@ async def _missing_components(db: AsyncSession, event: SbomDeployEventDB) -> lis
 
     Each upload carries the components its run meant to send, so an image that
     failed to scan is still expected. Documents from older actions declare
-    nothing and only count themselves.
+    nothing and only count themselves. Collector deploys expect the event's
+    declared components or the projects' configured ones; documents of any
+    fidelity cover them.
     """
     rows = await db.execute(
         select(SbomDocumentDB.component, SbomDocumentDB.expected_components).where(
@@ -56,6 +64,8 @@ async def _missing_components(db: AsyncSession, event: SbomDeployEventDB) -> lis
         expected.update(declared or ())
     if not uploaded:
         return []
+    if event.collection_mode == "collector":
+        expected = set(wanted_components(event, await configured_components(db, event)))
     missing = sorted(expected - uploaded - {PLATFORM_COMPONENT})
     return missing or None
 
@@ -85,7 +95,16 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckR
             or_(
                 and_(
                     SbomDeployEventDB.status == "pending",
-                    SbomDeployEventDB.deployed_at < now - GRACE,
+                    or_(
+                        and_(
+                            SbomDeployEventDB.collection_mode == "collector",
+                            SbomDeployEventDB.deployed_at < now - COLLECTOR_GRACE,
+                        ),
+                        and_(
+                            SbomDeployEventDB.collection_mode != "collector",
+                            SbomDeployEventDB.deployed_at < now - GRACE,
+                        ),
+                    ),
                 ),
                 SbomDeployEventDB.status == "missing",
             ),
