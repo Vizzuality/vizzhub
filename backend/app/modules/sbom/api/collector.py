@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 
 from app.core.api.deps import DBSession, limiter
 from app.modules.sbom.api.ingest import rejected_http, verify_request
+from app.modules.sbom.models import SbomRepositoryDB
 from app.modules.sbom.schemas import CollectorFailure, CollectorJob, IngestResult
 from app.modules.sbom.services import collector_service, ingest_service
 from app.modules.sbom.services.ingest_service import IngestRejectedError
@@ -67,7 +68,12 @@ def _event_id(value: str | None) -> UUID:
         },
         401: {"description": "Missing or invalid GitHub OIDC token"},
         403: {"description": "Not the collector workflow, or an action-mode deploy"},
-        404: {"description": "Unknown deploy event or repository without a live project"},
+        404: {
+            "description": (
+                "Unknown, finished or stale (past the lookback) deploy event, "
+                "or repository without a live project"
+            )
+        },
         409: {"description": "Repository name pinned to another repository id"},
         413: {"description": "Body, decompressed body or component count over the limit"},
         429: {"description": "Rate limit exceeded"},
@@ -95,7 +101,10 @@ async def upload_sbom(request: Request, response: Response, db: DBSession) -> In
             request.stream(), request.headers.get("content-length")
         )
         parsed = await ingest_service.parse_body(body)
-        target = ingest_service.collector_target(claims, event, fidelity)
+        stored = await db.get(SbomRepositoryDB, event.repository_id)
+        target = ingest_service.collector_target(
+            claims, event, fidelity, stored.full_name if stored else None
+        )
         outcome = await ingest_service.ingest(db, target, headers, body, parsed)
     except IngestRejectedError as exc:
         logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code, **context)
@@ -117,7 +126,7 @@ async def upload_sbom(request: Request, response: Response, db: DBSession) -> In
         400: {"description": "Invalid body"},
         401: {"description": "Missing or invalid GitHub OIDC token"},
         403: {"description": "Not the collector workflow, or an action-mode deploy"},
-        404: {"description": "Unknown deploy event"},
+        404: {"description": "Unknown, finished or stale deploy event"},
         429: {"description": "Rate limit exceeded"},
         503: {"description": "GitHub signing keys unavailable"},
     },

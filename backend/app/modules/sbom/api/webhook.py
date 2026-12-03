@@ -48,6 +48,9 @@ def _signature_matches(secret: str, raw_body: bytes, header: str | None) -> bool
     return header is not None and hmac.compare_digest(expected, header)
 
 
+MAX_ENVIRONMENT_NAME = 255  # GitHub's own limit; storage columns are sized to match
+
+
 def _parse_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Return the payload facts of a successful deploy from an allowed owner, else None."""
     deployment_status = payload.get("deployment_status") or {}
@@ -56,6 +59,8 @@ def _parse_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     owner_id = (repository.get("owner") or {}).get("id")
     raw_name = deployment.get("environment") or deployment_status.get("environment")
     if deployment_status.get("state") != "success" or not isinstance(raw_name, str):
+        return None
+    if len(raw_name) > MAX_ENVIRONMENT_NAME:
         return None
     if owner_id not in get_settings().sbom_allowed_owner_ids:
         return None

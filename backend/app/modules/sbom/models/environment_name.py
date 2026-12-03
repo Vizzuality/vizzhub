@@ -22,7 +22,7 @@ class SbomEnvironmentNameDB(Base):
     # No FK: the webhook sees repositories before any SBOM has been ingested.
     repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     repository_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
     # production | staging | ignored; NULL = unmapped
     target: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # action | collector

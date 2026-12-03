@@ -1,6 +1,6 @@
 """Identity check and pending work list for the central SBOM collector."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -42,6 +42,11 @@ async def collector_event(db: AsyncSession, event_id: UUID) -> SbomDeployEventDB
         raise IngestRejectedError(404, "unknown_event")
     if event.collection_mode != "collector":
         raise IngestRejectedError(403, "not_collector_event")
+    # Same window as the jobs list: a finished or stale deploy takes no more uploads.
+    if event.status not in ("pending", "missing") or event.deployed_at <= (
+        datetime.now(UTC) - LOOKBACK
+    ):
+        raise IngestRejectedError(404, "unknown_event")
     return event
 
 

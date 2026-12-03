@@ -21,7 +21,7 @@ def upgrade() -> None:
             id UUID PRIMARY KEY,
             repository_id BIGINT NOT NULL,
             repository_full_name VARCHAR(255) NOT NULL,
-            name VARCHAR(100) NOT NULL,
+            name VARCHAR(255) NOT NULL,
             target VARCHAR(20),
             mode VARCHAR(20) NOT NULL DEFAULT 'action',
             deploy_count INTEGER NOT NULL DEFAULT 0,
@@ -49,8 +49,9 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        "ALTER TABLE sbom_deploy_events ADD COLUMN IF NOT EXISTS raw_environment VARCHAR(100)"
+        "ALTER TABLE sbom_deploy_events ADD COLUMN IF NOT EXISTS raw_environment VARCHAR(255)"
     )
+    op.execute("ALTER TABLE sbom_deploy_events ALTER COLUMN environment TYPE VARCHAR(255)")
     op.execute(
         "ALTER TABLE sbom_deploy_events "
         "ADD COLUMN IF NOT EXISTS collection_mode VARCHAR(20) NOT NULL DEFAULT 'action'"

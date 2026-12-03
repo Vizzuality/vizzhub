@@ -37,6 +37,7 @@ async def _document(
     current: bool,
     received_at: datetime,
     environment: str = "production",
+    fidelity: str = "exact",
 ) -> SbomDocumentDB:
     document = SbomDocumentDB(
         repository_id=repository_id,
@@ -55,6 +56,7 @@ async def _document(
         counts_by_type={"library": len(components)},
         licenses=[],
         received_at=received_at,
+        fidelity=fidelity,
     )
     db.add(document)
     await db.flush()
@@ -108,6 +110,7 @@ async def test_sbom_search_returns_hits_with_url(db_session, seed_sbom) -> None:
     hit = data["items"][0]
     assert hit["version"] == "3.0.16"
     assert hit["project_name"] == "Atlas"
+    assert hit["fidelity"] == "exact"
     assert hit["url"] == f"https://hub.vizzuality.com/projects/{seed_sbom['project_id']}/sbom"
 
 
@@ -246,3 +249,21 @@ async def test_sbom_get_project_includes_platform_services(db_session, seed_sbom
     ]
     assert unknown["platform_services"] == []
     assert [(h["source"], h["version_known"]) for h in hits["items"]] == [("platform", True)]
+
+
+@pytest.mark.asyncio
+async def test_sbom_outputs_carry_fidelity(db_session, seed_sbom) -> None:
+    project = await db_session.get(ProjectDB, UUID(seed_sbom["project_id"]))
+    await _document(
+        db_session, project, 777, 3, [("curl", "8.0")],
+        current=True, received_at=NOW, fidelity="rebuilt",
+    )
+    await db_session.commit()
+    server = create_mcp_server()
+    async with override_session(db_session):
+        hits = _parse(await server.call_tool("sbom_search", {"package": "curl"}))
+        current = _parse(
+            await server.call_tool("sbom_get_project", {"project_id": seed_sbom["project_id"]})
+        )
+    assert hits["items"][0]["fidelity"] == "rebuilt"
+    assert {d["fidelity"] for d in current["documents"]} == {"exact", "rebuilt"}

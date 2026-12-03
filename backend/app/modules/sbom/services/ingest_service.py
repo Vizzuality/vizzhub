@@ -116,10 +116,16 @@ def action_target(claims: OidcClaims, environment: str) -> DeployTarget:
     )
 
 
-def collector_target(claims: OidcClaims, event: SbomDeployEventDB, fidelity: str) -> DeployTarget:
+def collector_target(
+    claims: OidcClaims,
+    event: SbomDeployEventDB,
+    fidelity: str,
+    repository_full_name: str | None = None,
+) -> DeployTarget:
+    """`repository_full_name` is the stored name; the event's is the name at webhook time."""
     return DeployTarget(
         repository_id=event.repository_id,
-        repository=event.repository_full_name,
+        repository=repository_full_name or event.repository_full_name,
         commit_sha=event.commit_sha,
         ref=f"deploy:{event.raw_environment}"[:_REF_MAX],
         workflow_run_url=claims.workflow_run_url,

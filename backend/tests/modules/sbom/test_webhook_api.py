@@ -395,3 +395,38 @@ async def test_unmapped_default_rule_stores_classified_name(
     assert event.environment == "production-eu"
     assert event.raw_environment == "Production-EU"
     assert event.collection_mode == "action"
+
+
+@pytest.mark.asyncio
+async def test_long_environment_name_is_recorded(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    name = "acme-app / " + "x" * 139
+    await _map(db_session, name, "production", "collector")
+    response = await _post(client, _platform_payload(910, name))
+    assert response.status_code == 202
+    assert response.json()["result"] == "recorded"
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.raw_environment == name
+
+
+@pytest.mark.asyncio
+async def test_unmapped_long_production_name_does_not_fail(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    name = "production-" + "x" * 189
+    response = await _post(client, _platform_payload(911, name))
+    assert response.status_code == 202
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.environment == name
+
+
+@pytest.mark.asyncio
+async def test_over_long_environment_name_is_ignored(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    response = await _post(client, _platform_payload(912, "e" * 300))
+    assert response.status_code == 202
+    assert response.json()["result"] == "ignored"
+    assert await _names(db_session) == []
+    assert await _count(db_session) == 0

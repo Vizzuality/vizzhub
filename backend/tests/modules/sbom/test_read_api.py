@@ -662,3 +662,27 @@ async def test_project_current_summary_includes_fidelity(
     await _document(db_session, project, fidelity="approximated")
     body = (await client.get(f"/api/sbom/projects/{project.id}")).json()
     assert body[0]["fidelity"] == "approximated"
+
+
+@pytest.mark.asyncio
+async def test_search_hits_carry_fidelity(client: AsyncClient, db_session: AsyncSession) -> None:
+    project = await _project(db_session)
+    await _document(db_session, project, [("requests", "2.32.0")], fidelity="rebuilt")
+    hits = (await client.get("/api/sbom/search", params={"q": "requests"})).json()["items"]
+    assert [h["fidelity"] for h in hits] == ["rebuilt"]
+
+
+@pytest.mark.asyncio
+async def test_coverage_fidelity_ignores_staging_and_platform_documents(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session, name="a-rollup")
+    await _document(db_session, project, component="api", fidelity="exact")
+    await _document(
+        db_session, project, component="api", environment="staging", fidelity="approximated"
+    )
+    await _document(db_session, project, component="platform", fidelity="approximated")
+
+    rows = {r["project_name"]: r for r in (await client.get("/api/sbom/coverage")).json()}
+
+    assert rows["a-rollup"]["fidelity"] == "exact"

@@ -586,3 +586,65 @@ async def test_failure_invalid_body_is_400(
         headers={"Authorization": "Bearer good-token"},
     )
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("status", "age"),
+    [("ok", timedelta(hours=1)), ("ignored", timedelta(hours=1)), ("pending", LOOKBACK * 2)],
+)
+async def test_upload_and_failure_reject_finished_or_stale_events(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+    status: str,
+    age: timedelta,
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    event = await _event(db_session, deployment_id=1, status=status, age=age)
+    await db_session.commit()
+
+    upload = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    failure = await _failure(client, event.id)
+    assert upload.status_code == 404
+    assert upload.json()["detail"] == "unknown_event"
+    assert failure.status_code == 404
+    assert await _count(db_session, SbomDocumentDB) == 0
+    assert puts == {}
+
+
+async def test_missing_event_still_takes_uploads(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    event = await _event(db_session, deployment_id=1, status="missing")
+    await db_session.commit()
+    response = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert response.status_code == 201
+
+
+async def test_upload_uses_stored_repository_name(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    await _project(db_session, repo="acme/renamed")
+    db_session.add(SbomRepositoryDB(repository_id=REPO_ID, full_name="acme/renamed"))
+    event = await _event(db_session, deployment_id=1, expected=["api"])
+    await db_session.commit()
+
+    response = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert response.status_code == 201
+    repo = await db_session.get(SbomRepositoryDB, REPO_ID)
+    await db_session.refresh(repo)
+    assert repo.full_name == "acme/renamed"
+    assert repo.previous_full_name is None

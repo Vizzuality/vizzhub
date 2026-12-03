@@ -21,7 +21,7 @@ class SbomDeployEventDB(Base):
     deployment_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
     repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     repository_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    environment: Mapped[str] = mapped_column(String(100), nullable=False)
+    environment: Mapped[str] = mapped_column(String(255), nullable=False)
     commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # pending | ok | missing | ignored
@@ -31,7 +31,7 @@ class SbomDeployEventDB(Base):
     # Components without an SBOM when status is missing; empty means none arrived.
     missing_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     # Environment name as GitHub sent it; `environment` holds the resolved kind.
-    raw_environment: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    raw_environment: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # action | collector
     collection_mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="action", server_default="action"

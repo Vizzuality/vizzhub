@@ -120,6 +120,7 @@ async def search_packages(
                 digest=document.digest,
                 received_at=document.received_at,
                 is_current=is_current,
+                fidelity=document.fidelity,
             )
         )
     hits.extend(await _platform_hits(db, parsed, name, prefix, include_history))

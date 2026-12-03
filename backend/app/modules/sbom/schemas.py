@@ -39,6 +39,7 @@ class SearchHit(BaseModel):
     digest: str
     received_at: datetime
     is_current: bool
+    fidelity: Fidelity = "exact"
 
 
 class SearchResult(BaseModel):

@@ -32,6 +32,8 @@ async def sbom_search(
     version?". Returns JSON `{items, total, truncated}`. Each item has project_id,
     project_name, component, environment, environment_kind (production or staging),
     package, version, type, purl, commit_sha, image, digest, received_at, is_current,
+    `fidelity` (exact: uploaded by the deploy itself; rebuilt or approximated: rebuilt
+    by the central collector, so versions may differ slightly from what is deployed),
     `source` ("image" or "platform") and the project SBOM page `url`. Platform items are
     manually declared services (databases, queues) with component "platform"; if
     `version_known` is false their version is unknown and they match any version
@@ -72,7 +74,8 @@ async def sbom_get_project(
     Returns JSON `{project_id, url, documents, platform_services}`. Each document is
     one deployed component (e.g. api, frontend) with environment, environment_kind,
     image, digest, commit_sha, ref, generator, received_at, component_count,
-    counts_by_type, licenses, is_current and `components` = `{items, total, page,
+    counts_by_type, licenses, is_current, `fidelity` (exact, rebuilt or approximated)
+    and `components` = `{items, total, page,
     page_size}` (items: name, version, type, purl, licenses). "Current" means the
     live SBOM per component and environment; production documents come first, then
     staging. `platform_services` lists manually declared services (id, name, version,
