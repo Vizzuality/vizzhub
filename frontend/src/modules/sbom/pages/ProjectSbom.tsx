@@ -108,13 +108,18 @@ function ExportControls({
 }
 
 function HistoryList({ projectId }: Readonly<{ projectId: string }>): JSX.Element {
-  const { data } = useSbomHistory(projectId);
+  const { data, isError } = useSbomHistory(projectId);
   const [open, setOpen] = useState(false);
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border bg-card">
       <summary className="cursor-pointer px-4 py-2 text-sm font-medium">
         History{data ? ` (${data.length})` : ''}
       </summary>
+      {isError && (
+        <p role="alert" className="px-4 py-2 text-sm text-destructive">
+          Could not load history
+        </p>
+      )}
       <ul className="divide-y text-sm">
         {data?.map((d) => (
           <li key={d.id} className="flex flex-wrap gap-x-4 px-4 py-2">
@@ -132,7 +137,7 @@ function HistoryList({ projectId }: Readonly<{ projectId: string }>): JSX.Elemen
 export default function ProjectSbom(): JSX.Element {
   const { project, projectId } = useProjectContext();
   const canExport = usePermission(Action.SBOM_EXPORT);
-  const { data: docs, isLoading } = useProjectSbom(projectId);
+  const { data: docs, isLoading, isError } = useProjectSbom(projectId);
   const { state, setState } = useUrlState(componentsUrlSchema);
   const [printable, setPrintable] = useState<PrintableDocument[] | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -159,6 +164,13 @@ export default function ProjectSbom(): JSX.Element {
   }, []);
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) {
+    return (
+      <p role="alert" className="text-sm text-destructive py-8 text-center">
+        Could not load SBOM
+      </p>
+    );
+  }
   if (!docs || docs.length === 0) {
     return (
       <p className="text-muted-foreground text-sm py-8 text-center">

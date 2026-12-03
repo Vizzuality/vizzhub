@@ -13,10 +13,7 @@ export function SbomSummaryCard({ doc }: Props): JSX.Element {
     <section className="rounded-lg border bg-card p-4 space-y-3" aria-label={`SBOM ${doc.component}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold">{doc.component}</h3>
-        <span className="text-sm text-muted-foreground">
-          <span className="inline-block w-2 h-2 rounded-full shrink-0 bg-emerald-500 mr-2" />
-          <span className="text-foreground">{doc.environment}</span>
-        </span>
+        <span className="text-sm text-foreground">{doc.environment}</span>
       </div>
       <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         <div className="flex gap-2">

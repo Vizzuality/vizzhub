@@ -99,6 +99,15 @@ describe('ProjectSbom', () => {
     expect(await screen.findByText(/SBOMs arrive with production deploys/)).toBeInTheDocument();
   });
 
+  it('shows error, not empty state, when project SBOM fails to load', async () => {
+    server.use(
+      http.get('/api/sbom/projects/p1', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })),
+    );
+    renderPage(['sbom:view']);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load SBOM');
+    expect(screen.queryByText(/SBOMs arrive with production deploys/)).not.toBeInTheDocument();
+  });
+
   it('hides export controls without sbom:export', async () => {
     useDefaults();
     renderPage(['sbom:view']);
@@ -129,6 +138,8 @@ describe('ProjectSbom', () => {
     await screen.findByText('lodash');
     await user.type(screen.getByLabelText('Search components'), 'lod');
     await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('q=lod'));
+    await user.type(screen.getByLabelText('Filter by type'), 'npm');
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('type=npm'));
     await user.type(screen.getByLabelText('Filter by license'), 'MIT');
     await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('license=MIT'));
   });

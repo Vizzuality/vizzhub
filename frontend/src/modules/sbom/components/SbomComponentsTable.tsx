@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { useUrlState } from '@/shared/hooks/useUrlState';
@@ -17,18 +17,31 @@ function useDebouncedField(
   commit: (next: string) => void,
 ): [string, (next: string) => void] {
   const [local, setLocal] = useState(value);
-  useEffect(() => setLocal(value), [value]);
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const pendingEdit = useRef(false);
+
+  // Follow back/forward URL changes unless the change came from this field.
+  useEffect(() => {
+    if (!pendingEdit.current) setLocal(value);
+    pendingEdit.current = false;
+  }, [value]);
+
   useEffect(() => {
     if (local === value) return undefined;
-    const timer = setTimeout(() => commit(local), DEBOUNCE_MS);
+    const timer = setTimeout(() => {
+      pendingEdit.current = true;
+      commitRef.current(local);
+    }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [local, value, commit]);
+  }, [local, value]);
   return [local, setLocal];
 }
 
 export function SbomComponentsTable({ documentId }: Props): JSX.Element {
   const { state, setState } = useUrlState(componentsUrlSchema);
   const [search, setSearch] = useDebouncedField(state.q, (q) => setState({ q, page: 1 }));
+  const [type, setType] = useDebouncedField(state.type, (t) => setState({ type: t, page: 1 }));
   const [license, setLicense] = useDebouncedField(state.license, (l) =>
     setState({ license: l, page: 1 }),
   );
@@ -56,8 +69,8 @@ export function SbomComponentsTable({ documentId }: Props): JSX.Element {
           aria-label="Filter by type"
           placeholder="Type, e.g. npm"
           className="max-w-[10rem]"
-          value={state.type}
-          onChange={(e) => setState({ type: e.target.value, page: 1 })}
+          value={type}
+          onChange={(e) => setType(e.target.value)}
         />
         <Input
           aria-label="Filter by license"
@@ -83,8 +96,8 @@ export function SbomComponentsTable({ documentId }: Props): JSX.Element {
             </tr>
           </thead>
           <tbody>
-            {data?.items.map((c) => (
-              <tr key={`${c.name}-${c.version}-${c.purl ?? c.type}`} className="border-b last:border-0">
+            {data?.items.map((c, i) => (
+              <tr key={`${c.name}-${c.version}-${c.purl ?? c.type}-${i}`} className="border-b last:border-0">
                 <td className="px-3 py-2 font-mono">{c.name}</td>
                 <td className="px-3 py-2 font-mono tabular-nums">{c.version ?? '-'}</td>
                 <td className="px-3 py-2">{c.type}</td>

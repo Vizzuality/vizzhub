@@ -108,8 +108,8 @@ export function SbomPrintDocument({
               </tr>
             </thead>
             <tbody>
-              {components.map((c) => (
-                <tr key={`${c.name}-${c.version}-${c.purl ?? c.type}`}>
+              {components.map((c, i) => (
+                <tr key={`${c.name}-${c.version}-${c.purl ?? c.type}-${i}`}>
                   <td className={CELL}>{c.name}</td>
                   <td className={`${CELL} tabular-nums`}>{c.version ?? '-'}</td>
                   <td className={CELL}>{c.type}</td>
