@@ -2,6 +2,7 @@
 
 import hmac
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
@@ -21,6 +22,20 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
+
+
+class _BodyTooLargeError(Exception):
+    pass
+
+
+async def read_capped_body(chunks: AsyncIterator[bytes], limit: int) -> bytes:
+    """Read the raw body, stopping as soon as it exceeds `limit` (chunked bodies included)."""
+    body = bytearray()
+    async for chunk in chunks:
+        body.extend(chunk)
+        if len(body) > limit:
+            raise _BodyTooLargeError
+    return bytes(body)
 
 
 def _signature_matches(secret: str, raw_body: bytes, header: str | None) -> bool:
@@ -78,10 +93,11 @@ async def github_webhook(request: Request, response: Response, db: DBSession) ->
     if declared.isdecimal() and int(declared) > MAX_BODY_BYTES:
         logger.warning("sbom_rejected", reason="body_too_large", status_code=413)
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body_too_large")
-    raw_body = await request.body()
-    if len(raw_body) > MAX_BODY_BYTES:
+    try:
+        raw_body = await read_capped_body(request.stream(), MAX_BODY_BYTES)
+    except _BodyTooLargeError:
         logger.warning("sbom_rejected", reason="body_too_large", status_code=413)
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body_too_large")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body_too_large") from None
     if not _signature_matches(secret, raw_body, request.headers.get("x-hub-signature-256")):
         logger.warning("sbom_rejected", reason="bad_signature", status_code=401)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "bad_signature")

@@ -166,3 +166,45 @@ async def test_rejects_oversized_content_length(client: AsyncClient) -> None:
         },
     )
     assert response.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_chunked_body_over_limit_is_cut_without_reading_it_all(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webhook_api, "MAX_BODY_BYTES", 1024)
+    sent: list[int] = []
+
+    async def chunks() -> Any:
+        for _ in range(100):
+            sent.append(512)
+            yield b"x" * 512
+
+    response = await client.post(
+        URL,
+        content=chunks(),
+        headers={"X-GitHub-Event": "deployment_status", "X-Hub-Signature-256": "sha256=0"},
+    )
+
+    assert response.status_code == 413
+    assert len(sent) < 100
+
+
+@pytest.mark.asyncio
+async def test_chunked_body_within_limit_keeps_exact_bytes_for_hmac(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    body = json.dumps(_payload()).encode()
+
+    async def chunks() -> Any:
+        for start in range(0, len(body), 7):
+            yield body[start : start + 7]
+
+    response = await client.post(
+        URL,
+        content=chunks(),
+        headers={"X-GitHub-Event": "deployment_status", "X-Hub-Signature-256": _sign(body)},
+    )
+
+    assert response.status_code == 202
+    assert await _count(db_session) == 1
