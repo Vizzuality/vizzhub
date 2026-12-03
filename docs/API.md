@@ -1162,6 +1162,70 @@ Package: {vuln_package} (open for {vuln_age_days} days)
 
 ---
 
+## SBOM Inventory
+
+Software bills of materials (CycloneDX) of the container images that live projects deploy to
+production. Images are scanned by the reusable `Vizzuality/sbom` GitHub Action, which uploads
+to the ingest endpoint. All paths are under `/sbom`.
+
+### Ingest an SBOM
+
+```http
+POST /sbom/ingest
+Authorization: Bearer <GitHub Actions OIDC token, audience "vizzhub">
+Content-Encoding: gzip
+Content-Type: application/json
+X-Sbom-Image: <image name, without tag or digest>
+X-Sbom-Digest: sha256:<64 hex>
+X-Sbom-Component: <lowercase component, e.g. api>
+
+<gzipped CycloneDX JSON>
+```
+
+No user session: the only credential is the workflow's OIDC token. Repository, owner, commit,
+ref, environment and run come from the verified token, never from headers. The owner must be in
+`SBOM_ALLOWED_OWNER_IDS`, the environment must be `production` or `production-<suffix>`, and the
+repository must belong to a live project. Rate limited to 30 requests/minute.
+
+**Response:** `201 Created` (`200 OK` for a duplicate upload of the same deploy)
+```json
+{ "document_id": "uuid", "duplicate": false, "project_ids": ["uuid"] }
+```
+
+Errors: `400` invalid headers/gzip/JSON/CycloneDX, `401` missing or invalid token, `403` owner not
+allowed or non-production environment, `404` repository has no live project, `409` repository name
+pinned to another repository id, `413` size or component count over the limit, `503` GitHub signing
+keys unavailable.
+
+### GitHub Webhook
+
+```http
+POST /sbom/github-webhook
+X-Hub-Signature-256: sha256=<hmac of the body with SBOM_GITHUB_WEBHOOK_SECRET>
+X-GitHub-Event: deployment_status
+```
+
+Org-level webhook (created by OpenTofu). Records successful production deploys of allowed owners so
+the `check_sbom_coverage` job (every 15 minutes) can flag deploys without an SBOM. Returns `202`
+with `{"result": "recorded" | "ignored"}`, or `200` `{"result": "pong"}` for `ping`. Errors: `400`
+invalid JSON, `401` bad signature, `413` body too large, `503` secret not configured.
+
+### Read endpoints
+
+All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:export` (`manager`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/sbom/search?q=<package>[&include_history=false&limit=200]` | Projects whose SBOMs contain a package. `limit` 1-1000; response has `items`, `total`, `truncated`. `400` on an invalid query. |
+| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`). |
+| GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment. |
+| GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200). |
+| GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
+| GET | `/sbom/documents/{document_id}/download[?format=cyclonedx\|spdx]` | One document as JSON (CycloneDX as received, or converted to SPDX 2.3). `404` / `502` (stored file unavailable). |
+| GET | `/sbom/projects/{project_id}/download[?format=cyclonedx\|spdx]` | ZIP of the project's current documents. `404` / `502`. |
+
+---
+
 ## Rate Limiting
 
 Rate limiting is active on all endpoints using slowapi:

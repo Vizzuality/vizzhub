@@ -76,10 +76,17 @@ app/
 │   │   ├── services/      # event_service, stats_service
 │   │   ├── router.py
 │   │   └── public.py
-│   └── iso/               # ISO compliance (snapshots, reviews, exports)
-│       ├── api/           # snapshots, reviews, config, exports
-│       ├── models/        # AccessSnapshot, AccessReview
-│       ├── services/      # google_workspace, export
+│   ├── iso/               # ISO compliance (snapshots, reviews, exports)
+│   │   ├── api/           # snapshots, reviews, config, exports
+│   │   ├── models/        # AccessSnapshot, AccessReview
+│   │   ├── services/      # google_workspace, export
+│   │   └── public.py
+│   └── sbom/              # SBOM inventory of production images (CycloneDX)
+│       ├── api/           # ingest (OIDC), webhook (deployment_status), read (search, coverage, downloads)
+│       ├── models/        # SbomRepository, SbomDocument (+ project links), SbomComponent, SbomDeployEvent
+│       ├── services/      # ingest, oidc, cyclonedx, spdx, query, coverage, deploy_check, storage (S3)
+│       ├── scope.py       # sbom_project_scope(): the single live-project filter
+│       ├── router.py
 │       └── public.py
 ├── worker/                # ARQ background tasks
 ├── main.py                # Mounts core routers + module routers
@@ -126,12 +133,18 @@ src/
 │   │   ├── services/      # events (API client)
 │   │   ├── types/         # events
 │   │   └── utils/         # constants (THEME_COLORS, ROLE_COLORS)
-│   └── iso/               # ISO compliance UI
-│       ├── components/    # ISOConfig
-│       ├── hooks/         # useIso
-│       ├── pages/         # ISO, ISOSnapshots, ISOSnapshotDetail
-│       ├── services/      # iso
-│       └── types/         # iso
+│   ├── iso/               # ISO compliance UI
+│   │   ├── components/    # ISOConfig
+│   │   ├── hooks/         # useIso
+│   │   ├── pages/         # ISO, ISOSnapshots, ISOSnapshotDetail
+│   │   ├── services/      # iso
+│   │   └── types/         # iso
+│   └── sbom/              # SBOM inventory: package search, coverage, project SBOM tab
+│       ├── components/    # SbomComponentsTable, SbomSummaryCard, SbomPrintDocument
+│       ├── hooks/         # useSbom
+│       ├── pages/         # SbomPage, SbomSearch, SbomCoverage, ProjectSbom
+│       ├── services/      # sbom (API client)
+│       └── types/         # sbom
 ├── shared/                # Reusable across everything
 │   ├── components/        # ui/ (shadcn), theme-provider
 │   ├── constants/         # timing, dates, palette
@@ -144,7 +157,7 @@ src/
 
 ## Modular Architecture Rules (MUST FOLLOW)
 
-The Hub is a multi-module platform (scorecard, iso, tracker, capacity). See `docs/tracker_integration.md`.
+The Hub is a multi-module platform (scorecard, iso, tracker, capacity, sbom). See `docs/tracker_integration.md`.
 
 1. **ALL code lives in `core/`, `modules/`, or `shared/`** — no files in legacy flat directories (`app/api/`, `app/models/`, `app/services/`, `src/components/`, `src/hooks/`, etc.).
 2. **Core entities** (`Project`, `User`, `Job`) in `app/core/models/`. Frontend core types in `src/core/types/`.
