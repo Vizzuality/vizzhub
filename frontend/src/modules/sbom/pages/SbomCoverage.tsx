@@ -1,0 +1,84 @@
+import { Link } from 'react-router-dom';
+import { cn } from '@/lib/utils';
+import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
+import { useSbomCoverage } from '../hooks/useSbom';
+import type { CoverageStatus } from '../types/sbom';
+
+const STATUS_STYLE: Record<CoverageStatus, { dot: string; label: string }> = {
+  ok: { dot: 'bg-green-500', label: 'ok' },
+  missing: { dot: 'bg-red-500', label: 'missing' },
+  never: { dot: 'bg-muted-foreground', label: 'never' },
+};
+
+function formatDate(iso: string | null): string {
+  return iso ? iso.slice(0, 10) : '-';
+}
+
+export default function SbomCoverage(): JSX.Element {
+  const { data, isLoading, isError } = useSbomCoverage();
+
+  if (isLoading) return <LoadingSpinner />;
+  if (isError || !data) {
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        Failed to load coverage
+      </p>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto rounded-lg border bg-card">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b text-left text-muted-foreground">
+            <th className="px-3 py-2 font-medium">Project</th>
+            <th className="px-3 py-2 font-medium">Repository</th>
+            <th className="px-3 py-2 font-medium">Last deploy</th>
+            <th className="px-3 py-2 font-medium">Last SBOM</th>
+            <th className="px-3 py-2 font-medium">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row) => {
+            const style = STATUS_STYLE[row.status];
+            return (
+              <tr key={row.project_id} className="border-b last:border-0">
+                <td className="px-3 py-2">
+                  <Link
+                    to={`/projects/${row.project_id}/sbom`}
+                    className="underline-offset-2 hover:underline"
+                  >
+                    {row.project_name}
+                  </Link>
+                </td>
+                <td className="px-3 py-2 font-mono">
+                  {row.github_repo}
+                  {row.repo_renamed_to && (
+                    <span className="ml-2 font-sans text-xs text-muted-foreground">
+                      renamed to {row.repo_renamed_to}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2 font-mono tabular-nums">{formatDate(row.last_deploy_at)}</td>
+                <td className="px-3 py-2 font-mono tabular-nums">{formatDate(row.last_sbom_at)}</td>
+                <td className="px-3 py-2">
+                  <span className="inline-flex items-center gap-2 text-foreground">
+                    <span className={cn('inline-block h-2 w-2 shrink-0 rounded-full', style.dot)} />
+                    {style.label}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+          {data.length === 0 && (
+            <tr>
+              <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
+                No live projects in scope
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}

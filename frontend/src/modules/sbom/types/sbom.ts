@@ -1,0 +1,74 @@
+export type SbomFormat = 'cyclonedx' | 'spdx';
+export type CoverageStatus = 'ok' | 'missing' | 'never';
+
+export interface SearchHit {
+  project_id: string;
+  project_name: string;
+  component: string;
+  environment: string;
+  package: string;
+  version: string | null;
+  type: string;
+  purl: string | null;
+  commit_sha: string;
+  image: string;
+  digest: string;
+  received_at: string;
+  is_current: boolean;
+}
+
+export interface SearchResult {
+  items: SearchHit[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface DocumentSummary {
+  id: string;
+  component: string;
+  environment: string;
+  image: string;
+  digest: string;
+  commit_sha: string;
+  ref: string;
+  workflow_run_url: string;
+  generator: string | null;
+  received_at: string;
+  component_count: number;
+  counts_by_type: Record<string, number>;
+  licenses: Record<string, unknown>[];
+  is_current: boolean;
+}
+
+export interface SbomComponent {
+  name: string;
+  version: string | null;
+  type: string;
+  purl: string | null;
+  licenses: string[];
+}
+
+export interface SbomPageResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ComponentFilters {
+  search?: string;
+  type?: string;
+  license?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface CoverageRow {
+  project_id: string;
+  project_name: string;
+  github_repo: string;
+  repo_renamed_to: string | null;
+  last_deploy_at: string | null;
+  last_sbom_at: string | null;
+  status: CoverageStatus;
+}

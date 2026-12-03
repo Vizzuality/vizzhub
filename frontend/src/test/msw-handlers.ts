@@ -925,6 +925,10 @@ export const handlers = [
     return HttpResponse.json({ user: defaultAuthUser });
   }),
 
+  http.get(`${BASE}/sbom/search`, () =>
+    HttpResponse.json({ items: [], total: 0, truncated: false }),
+  ),
+  http.get(`${BASE}/sbom/coverage`, () => HttpResponse.json([])),
   http.post('http://localhost:8000/api/auth/logout', () => {
     return HttpResponse.json({ message: 'Logged out successfully' });
   }),

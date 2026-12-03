@@ -4,6 +4,7 @@ import type { To } from 'react-router-dom';
 import { useNavigationGuard } from '@/core/contexts/NavigationGuardContext';
 import {
   Blocks,
+  PackageSearch,
   BookOpen,
   Briefcase,
   CalendarDays,
@@ -226,10 +227,12 @@ export function AppSidebar(): JSX.Element {
     Action.ADMIN_USERS,
     Action.TRACKER_MANAGE_ALL_REPORTS,
   );
+  const canSbom = usePermission(Action.SBOM_VIEW);
   const canPortfolio = usePermission(Action.PORTFOLIO_VIEW);
   const canPortfolioManage = usePermission(Action.PORTFOLIO_MANAGE);
   const isAdmin = bypassAuth || canAdmin;
   const showTrackerAdmin = bypassAuth || canTrackerAdmin;
+  const showSbom = bypassAuth || canSbom;
   const showPortfolio = bypassAuth || canPortfolio;
   const showPortfolioAdmin = bypassAuth || canPortfolioManage;
   const showAdminSection = isAdmin || showTrackerAdmin || showPortfolioAdmin;
@@ -323,6 +326,17 @@ export function AppSidebar(): JSX.Element {
                   </GuardedLink>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+
+              {showSbom && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild isActive={isActive('/sbom')} tooltip="SBOM">
+                    <GuardedLink to="/sbom">
+                      <PackageSearch />
+                      <span>SBOM</span>
+                    </GuardedLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
               {isAdmin ? (
                 <CollapsibleMenuItem
