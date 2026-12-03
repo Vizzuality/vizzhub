@@ -20,7 +20,7 @@ auto-approve to "be helpful". Do NOT loop approve_all on your own. If the
 user has not clearly confirmed, stop and ask. Auto-approving defeats the
 whole purpose of the queue.
 
-VizzHub is Vizzuality's internal operations hub with 9 modules:
+VizzHub is Vizzuality's internal operations hub with 10 modules:
 
 | Module | Key ID | Tools prefix |
 |--------|--------|-------------|
@@ -33,6 +33,7 @@ VizzHub is Vizzuality's internal operations hub with 9 modules:
 | ISO | slug (string) | iso_ |
 | Playbook | slug (string) | playbook_ |
 | DevStack | name (string) | devstack_ |
+| SBOM | project_id (UUID) | sbom_ |
 
 Key joins: user_id is the same UUID across Users, Capacity, and Tracker. \
 project_id is the same UUID across Tracker and Scorecard. A Portfolio program \
@@ -61,6 +62,7 @@ App URLs (base: https://hub.vizzuality.com):
 - Playbook article: /playbook?page={slug}
 - Portfolio program: /portfolio/programs/{program_id}
 - Event: /events/{event_id}
+- Project SBOM: /projects/{project_id}/sbom
 - Admin user: /admin/users/{user_id}
 Always include full URLs in responses using IDs/slugs from tool results.
 
@@ -160,6 +162,9 @@ def create_mcp_server(
 
     from mcp_server.tools.devstack import register_devstack_tools  # noqa: PLC0415
     register_devstack_tools(instance)
+
+    from mcp_server.tools.sbom import register_sbom_tools  # noqa: PLC0415
+    register_sbom_tools(instance)
 
     if _SKILL_CONTENT:
 

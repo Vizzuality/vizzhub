@@ -19,6 +19,7 @@ VizzHub is Vizzuality's internal operations platform. It has 8 modules, each wit
 | **ISO** | Compliance registries (JSONB rows) and policy documents | `slug` (string) |
 | **Playbook** | Internal knowledge base articles | `slug` (string) |
 | **Events** | Conferences and events, who attends (role, cost) and total cost | `event_id` (UUID) |
+| **SBOM** | Software bill of materials per live project: packages and versions shipped in production | `project_id` (UUID) |
 
 ## How Modules Connect
 
@@ -37,6 +38,7 @@ Scorecard ◄─────┘ project_id ──► 8 dimension scores (0-100)
 ISO ──── standalone (registries + documents, linked by slug)
 Playbook ── standalone (articles, linked by slug)
 Events ──── attendees are user_ids (same UUID as Users)
+SBOM ───── project_id (same UUID as Tracker and Scorecard)
 ```
 
 **The key join:** `user_id` is the same UUID across Users, Capacity, and Tracker. A `project_id` is the same UUID across Tracker and Scorecard.
@@ -207,6 +209,24 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 - `by_role` and `by_fa` count attendances (one per person per event); `total_attendees` counts distinct people
 - Event URL: `https://hub.vizzuality.com/events/{event_id}`
 
+### SBOM (3 tools)
+
+| Tool | Use for | Key params |
+|------|---------|------------|
+| `sbom_search` | Which projects ship a package (optionally in a version range) | `package`, `include_history` |
+| `sbom_get_project` | A project's current SBOMs with package lists | `project_id`, `component`, `page`, `page_size` (default 100, max 200) |
+| `sbom_get_history` | A project's SBOM history, newest first | `project_id`, `limit` (default 20, max 200) |
+
+**Returns:** `sbom_search` → `{items, total, truncated}`; each item has project_id, project_name, component, environment, package, version, type, purl, commit_sha, image, digest, received_at, is_current, url. `sbom_get_project` → `{project_id, url, documents}`; each document (one deployed component) has environment, image, digest, commit_sha, ref, generator, received_at, component_count, counts_by_type, licenses, is_current and `components` = `{items, total, page, page_size}` (name, version, type, purl, licenses). `sbom_get_history` → same documents without `components`.
+
+**Conventions:**
+- Requires `sbom:view` permission
+- "Current" means the live production SBOM of live projects (finished projects: the delivery SBOM). `include_history=true` also covers superseded SBOMs
+- `package` syntax matches the UI: `openssl`, `openssl < 3.0.15`, `lodash >= 4.17.0`, or a prefix `log4j*` (at least 2 characters before the `*`). A malformed query returns `{error}` with the reason
+- If `truncated` is true the hit list is incomplete (`total` is the real count); narrow the query before drawing conclusions
+- Unknown or invalid `project_id` returns an empty `documents` list, not an error
+- Project SBOM URL: `https://hub.vizzuality.com/projects/{project_id}/sbom`
+
 ### Playbook (3 tools)
 
 | Tool | Use for | Key params |
@@ -253,6 +273,13 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 
 1. `iso_search_documents(query="X")` → find relevant docs with ranked snippets
 2. `iso_get_document(slug)` → read full content of the most relevant match
+
+### "Which projects run package X?"
+
+1. `sbom_search(package="openssl < 3.0.15")` → affected projects with the exact version, component and environment
+2. If `truncated` is true, narrow the query; the list is incomplete
+3. Enrich by `project_id`: `tracker_get_project_detail` for the owner and status, `scorecard_get_project_scores` for health
+4. Use `sbom_get_history` (and `include_history=true`) to see when a version entered or left a project
 
 ### "Show me the org health dashboard"
 
@@ -305,6 +332,7 @@ When presenting results, include direct links to the app so the user can navigat
 | Portfolio dashboard | `/admin/portfolio/dashboard` | — |
 | Portfolio clients | `/admin/portfolio/clients` | — |
 | Event detail | `/events/{event_id}` | `event_id` from `events_list` |
+| Project SBOM | `/projects/{project_id}/sbom` | `url` from `sbom_*` results |
 | Admin users | `/admin/users` | — |
 | Admin user detail | `/admin/users/{user_id}` | `user_id` from Users |
 | Global scores | `/admin/global-scores` | — |

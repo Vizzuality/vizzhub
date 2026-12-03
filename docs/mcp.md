@@ -477,6 +477,34 @@ Events dashboard aggregates. Gated `events:view`.
 
 **Returns:** JSON with `total_events`, `total_attendees` (distinct people), `total_cost` (EUR) and `{label, count}` lists `by_quarter`, `by_theme`, `by_type`, `by_region`, `by_country`, `by_role`, `by_fa`.
 
+### `sbom_search`
+
+Find which projects ship a package, optionally within a version range. Gated `sbom:view`.
+
+**Parameters:**
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `package` | string | yes | Name with optional constraint (`openssl`, `openssl < 3.0.15`, prefix `log4j*`) |
+| `include_history` | bool | no | Also search superseded SBOMs (default false) |
+
+**Returns:** JSON `{items, total, truncated}`; each item has project, component, environment, package, version, purl, commit, image, digest, `received_at`, `is_current` and the project SBOM `url`. `truncated: true` means the list is incomplete. A bad query returns `{error}`. "Current" is the live production SBOM (finished projects: delivery SBOM).
+
+### `sbom_get_project`
+
+A project's current SBOMs with a page of packages per document. Gated `sbom:view`.
+
+**Parameters:** `project_id` (UUID), `component` (name substring, optional), `page` (default 1), `page_size` (default 100, max 200).
+
+**Returns:** JSON `{project_id, url, documents}`; each document has image, digest, commit, generator, counts and `components` `{items, total, page, page_size}`. Unknown or invalid `project_id` gives an empty `documents` list.
+
+### `sbom_get_history`
+
+A project's SBOM history, newest first, without package lists. Gated `sbom:view`.
+
+**Parameters:** `project_id` (UUID), `limit` (default 20, max 200).
+
+**Returns:** JSON `{project_id, url, documents}`.
+
 ## Authentication
 
 ### Overview
