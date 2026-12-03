@@ -146,7 +146,19 @@ async def _document(db: AsyncSession, component: str) -> None:
     await db.flush()
 
 
-async def test_disabled_without_settings(client: AsyncClient, oidc: dict[str, OidcClaims]) -> None:
+@pytest.mark.parametrize(
+    ("repository_id", "workflow_ref"), [(0, ""), (COLLECTOR_ID, ""), (0, WORKFLOW_REF)]
+)
+async def test_disabled_without_settings(
+    client: AsyncClient,
+    oidc: dict[str, OidcClaims],
+    monkeypatch: pytest.MonkeyPatch,
+    repository_id: int,
+    workflow_ref: str,
+) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "sbom_collector_repository_id", repository_id)
+    monkeypatch.setattr(settings, "sbom_collector_workflow_ref", workflow_ref)
     response = await _get(client)
     assert response.status_code == 403
     assert response.json()["detail"] == "not_collector"

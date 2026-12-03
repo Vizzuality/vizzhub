@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response
 
 from app.core.api.deps import DBSession, limiter
-from app.modules.sbom.api.ingest import verify_request
+from app.modules.sbom.api.ingest import rejected_http, verify_request
 from app.modules.sbom.schemas import CollectorJob
 from app.modules.sbom.services import collector_service
 from app.modules.sbom.services.ingest_service import IngestRejectedError
@@ -17,19 +17,6 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 MAX_JOBS = 50
-
-
-def reject(exc: IngestRejectedError) -> HTTPException:
-    logger.warning("sbom_collector_rejected", reason=exc.reason, status_code=exc.status_code)
-    return HTTPException(
-        status_code=exc.status_code,
-        detail=exc.reason,
-        headers=(
-            {"WWW-Authenticate": "Bearer"}
-            if exc.status_code == status.HTTP_401_UNAUTHORIZED
-            else None
-        ),
-    )
 
 
 @router.get(
@@ -53,5 +40,6 @@ async def list_jobs(
         claims = await verify_request(request)
         collector_service.require_collector(claims)
     except IngestRejectedError as exc:
-        raise reject(exc) from None
+        logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code)
+        raise rejected_http(exc) from None
     return await collector_service.pending_jobs(db, datetime.now(UTC), limit)

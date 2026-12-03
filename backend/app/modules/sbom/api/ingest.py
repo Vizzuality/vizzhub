@@ -38,6 +38,18 @@ async def verify_request(request: Request) -> OidcClaims:
         raise IngestRejectedError(code, exc.reason) from None
 
 
+def rejected_http(exc: IngestRejectedError) -> HTTPException:
+    return HTTPException(
+        status_code=exc.status_code,
+        detail=exc.reason,
+        headers=(
+            {"WWW-Authenticate": "Bearer"}
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED
+            else None
+        ),
+    )
+
+
 @router.post(
     "/ingest",
     status_code=status.HTTP_201_CREATED,
@@ -72,15 +84,7 @@ async def ingest_sbom(request: Request, response: Response, db: DBSession) -> In
         outcome = await ingest_service.ingest(db, claims, environment, headers, body, parsed)
     except IngestRejectedError as exc:
         logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code, **context)
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail=exc.reason,
-            headers=(
-                {"WWW-Authenticate": "Bearer"}
-                if exc.status_code == status.HTTP_401_UNAUTHORIZED
-                else None
-            ),
-        ) from None
+        raise rejected_http(exc) from None
 
     if outcome.duplicate:
         response.status_code = status.HTTP_200_OK
