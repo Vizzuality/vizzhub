@@ -84,7 +84,9 @@ async def record_environment_name(
 
 def flightcontrol_services(payload: dict[str, Any]) -> list[str] | None:
     """Services a Flightcontrol deploy redeployed; None when the payload has another shape."""
-    inner = ((payload.get("deployment") or {}).get("payload") or {}).get("deployment")
+    deployment = payload.get("deployment")
+    outer = deployment.get("payload") if isinstance(deployment, dict) else None
+    inner = outer.get("deployment") if isinstance(outer, dict) else None
     deployments = inner.get("serviceDeployments") if isinstance(inner, dict) else None
     if not isinstance(deployments, list):
         return None

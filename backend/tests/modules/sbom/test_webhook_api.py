@@ -370,3 +370,28 @@ async def test_failed_state_does_not_record_name(
     payload["deployment_status"]["state"] = "failure"
     await _post(client, payload)
     assert await _names(db_session) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("free_form", ['{"x":1}', "plain", 7, ["a"], None])
+async def test_non_dict_deployment_payload_is_not_flightcontrol(
+    client: AsyncClient, db_session: AsyncSession, free_form: Any
+) -> None:
+    await _map(db_session, "production", "production")
+    response = await _post(client, _platform_payload(908, "production", payload=free_form))
+    assert response.status_code == 202
+    assert response.json()["result"] == "recorded"
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.expected_components is None
+
+
+@pytest.mark.asyncio
+async def test_unmapped_default_rule_stores_classified_name(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    payload = _platform_payload(909, "Production-EU", creator={"login": "github-actions[bot]"})
+    await _post(client, payload)
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.environment == "production-eu"
+    assert event.raw_environment == "Production-EU"
+    assert event.collection_mode == "action"
