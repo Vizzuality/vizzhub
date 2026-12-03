@@ -49,3 +49,67 @@ def test_spdx_packages_and_relationships() -> None:
     assert {r["relatedSpdxElement"] for r in spdx["relationships"]} == {
         p["SPDXID"] for p in packages
     }
+
+
+def _bom(*licenses: list[dict]) -> dict:
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "components": [
+            {"name": f"pkg-{i}", "version": "1.0", "licenses": entries}
+            for i, entries in enumerate(licenses)
+        ],
+    }
+
+
+def _convert(bom: dict) -> dict:
+    return cyclonedx_to_spdx(bom, document_name="doc", namespace="https://x/1")
+
+
+def test_spdx_keeps_valid_ids_and_expressions() -> None:
+    spdx = _convert(
+        _bom(
+            [{"license": {"id": "Apache-2.0"}}],
+            [{"expression": "MIT OR Apache-2.0"}],
+            [{"expression": "(GPL-2.0-only WITH Classpath-exception-2.0)"}],
+            [{"license": {"id": "MIT"}}, {"expression": "BSD-3-Clause OR MIT"}],
+            [{"license": {"id": "GPL-2.0+"}}],
+        )
+    )
+    assert [p["licenseDeclared"] for p in spdx["packages"]] == [
+        "Apache-2.0",
+        "MIT OR Apache-2.0",
+        "(GPL-2.0-only WITH Classpath-exception-2.0)",
+        "MIT AND (BSD-3-Clause OR MIT)",
+        "GPL-2.0+",
+    ]
+    assert "hasExtractedLicensingInfos" not in spdx
+
+
+def test_spdx_maps_free_text_names_to_license_refs() -> None:
+    spdx = _convert(
+        _bom(
+            [{"license": {"name": "GPL v2"}}],
+            [{"license": {"name": "Custom License"}}, {"license": {"id": "MIT"}}],
+            [{"license": {"name": "GPL v2"}}],
+            [{"license": {"name": "GPL/v2"}}],
+            [{"expression": "MIT OR"}],
+        )
+    )
+    assert [p["licenseDeclared"] for p in spdx["packages"]] == [
+        "LicenseRef-GPL-v2",
+        "LicenseRef-Custom-License AND MIT",
+        "LicenseRef-GPL-v2",
+        "LicenseRef-GPL-v2-2",
+        "LicenseRef-MIT-OR",
+    ]
+    assert spdx["hasExtractedLicensingInfos"] == [
+        {"licenseId": "LicenseRef-GPL-v2", "extractedText": "GPL v2", "name": "GPL v2"},
+        {
+            "licenseId": "LicenseRef-Custom-License",
+            "extractedText": "Custom License",
+            "name": "Custom License",
+        },
+        {"licenseId": "LicenseRef-GPL-v2-2", "extractedText": "GPL/v2", "name": "GPL/v2"},
+        {"licenseId": "LicenseRef-MIT-OR", "extractedText": "MIT OR", "name": "MIT OR"},
+    ]
