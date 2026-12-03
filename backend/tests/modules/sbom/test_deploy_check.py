@@ -292,7 +292,13 @@ async def test_worker_sends_nothing_when_alert_disabled(
     assert sent == []
     await db_session.refresh(event)
     assert event.status == "missing"
-    assert event.notified_at is None
+    # Stamped, not queued: enabling the alert later must not send it.
+    assert event.notified_at is not None
+
+    await _enable_alert(db_session)
+    result = await job.check_sbom_coverage({"db": db_session})
+    assert result["alerts_sent"] == 0
+    assert sent == []
 
 
 @pytest.mark.asyncio

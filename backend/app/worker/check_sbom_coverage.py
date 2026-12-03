@@ -74,8 +74,8 @@ async def _notify(
     return ok
 
 
-async def _resolve_alert_config(db: AsyncSession) -> tuple[int, str, str] | None:
-    alert_definition = (
+async def _enabled_alert(db: AsyncSession) -> AlertDefinitionDB | None:
+    return (
         await db.execute(
             select(AlertDefinitionDB).where(
                 AlertDefinitionDB.name == ALERT_NAME,
@@ -83,8 +83,11 @@ async def _resolve_alert_config(db: AsyncSession) -> tuple[int, str, str] | None
             )
         )
     ).scalar_one_or_none()
-    if alert_definition is None:
-        return None
+
+
+async def _resolve_alert_config(
+    db: AsyncSession, alert_definition: AlertDefinitionDB
+) -> tuple[int, str, str] | None:
     bot_token = await get_slack_bot_token(db)
     if not bot_token:
         return None
@@ -130,8 +133,16 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
 
         to_notify = await unnotified_missing(db, now)
         alerts_sent = 0
-        if to_notify:
-            config = await _resolve_alert_config(db)
+        alert_definition = await _enabled_alert(db) if to_notify else None
+        if to_notify and alert_definition is None:
+            # Not queued while the alert is off: enabling it later must not flush a
+            # backlog of old deploys. A Slack misconfiguration, instead, retries.
+            for item in to_notify:
+                item.event.notified_at = now
+            await db.commit()
+            logger.info("sbom_missing_suppressed", count=len(to_notify))
+        elif to_notify and alert_definition is not None:
+            config = await _resolve_alert_config(db, alert_definition)
             if config is not None:
                 alert_id, bot_token, channel_id = config
                 # Read ids up front: a rollback expires every loaded row.
