@@ -1,4 +1,4 @@
-import { documentLabel, formatDate, licenseLabel, shortSha } from './sbomFormat';
+import { documentLabel, formatDate, licenseLabel, licenseName, shortSha } from './sbomFormat';
 import type { DocumentSummary, PlatformService, SbomComponent } from '../types/sbom';
 
 export interface PrintableDocument {
@@ -22,7 +22,7 @@ function mergeLicenses(documents: PrintableDocument[]): [string, number][] {
   const totals = new Map<string, number>();
   for (const { doc } of documents) {
     for (const entry of doc.licenses) {
-      const name = String(entry.name ?? 'unknown');
+      const name = licenseName(entry);
       totals.set(name, (totals.get(name) ?? 0) + Number(entry.count ?? 0));
     }
   }

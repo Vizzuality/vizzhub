@@ -15,29 +15,28 @@ _EXPRESSION_TOKENS = re.compile(r"\(|\)|[^\s()]+")
 _SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9.-]+")
 
 
+def _step(token: str, depth: int, expect_id: bool) -> tuple[int, bool] | None:
+    """Advance the expression state by one token, or None when the token is invalid here."""
+    if token == "(":
+        return (depth + 1, True) if expect_id else None
+    if token == ")":
+        return None if expect_id or depth == 0 else (depth - 1, False)
+    if token in _OPERATORS:
+        return None if expect_id else (depth, True)
+    if _SPDX_ID.fullmatch(token) and expect_id:
+        return depth, False
+    return None
+
+
 def _is_spdx_expression(value: str) -> bool:
     """True for a single SPDX id or ids joined by AND/OR/WITH, with balanced parentheses."""
     depth = 0
     expect_id = True
     for token in _EXPRESSION_TOKENS.findall(value):
-        if token == "(":
-            if not expect_id:
-                return False
-            depth += 1
-        elif token == ")":
-            if expect_id or depth == 0:
-                return False
-            depth -= 1
-        elif token in _OPERATORS:
-            if expect_id:
-                return False
-            expect_id = True
-        elif _SPDX_ID.fullmatch(token):
-            if not expect_id:
-                return False
-            expect_id = False
-        else:
+        state = _step(token, depth, expect_id)
+        if state is None:
             return False
+        depth, expect_id = state
     return depth == 0 and not expect_id
 
 

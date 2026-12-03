@@ -1,3 +1,8 @@
+import contextlib
+import time
+
+import pytest
+
 from app.modules.sbom.services.versions import (
     PackageQuery,
     compare_versions,
@@ -79,3 +84,19 @@ def test_parse_query_purl() -> None:
 def test_name_at_version_matches_exactly() -> None:
     assert matches("4.17.21", parse_query("lodash@4.17.21")) is True
     assert matches("4.17.20", parse_query("pkg:npm/lodash@4.17.21")) is False
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "a" * 5000 + "!",
+        "pkg:" + "a" * 5000 + "!",
+        "a" * 5000 + "@",
+        " " * 5000 + "a" + " " * 5000 + "<",
+    ],
+)
+def test_parse_query_is_linear_on_pathological_input(query: str) -> None:
+    start = time.monotonic()
+    with contextlib.suppress(ValueError):
+        parse_query(query)
+    assert time.monotonic() - start < 0.5

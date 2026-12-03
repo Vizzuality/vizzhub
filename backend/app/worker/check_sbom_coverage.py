@@ -72,6 +72,44 @@ async def _notify(
     return ok
 
 
+async def _resolve_alert_config(db: AsyncSession) -> tuple[int, str, str] | None:
+    alert_definition = (
+        await db.execute(
+            select(AlertDefinitionDB).where(
+                AlertDefinitionDB.name == ALERT_NAME,
+                AlertDefinitionDB.is_enabled.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if alert_definition is None:
+        return None
+    bot_token = await get_slack_bot_token(db)
+    channel_id = await get_slack_leadership_channel(db) if bot_token else None
+    if not bot_token or not channel_id:
+        return None
+    return alert_definition.id, bot_token, channel_id
+
+
+async def _notify_item(
+    db: AsyncSession,
+    alert_id: int,
+    bot_token: str,
+    channel_id: str,
+    item: MissingSbom,
+    deployment_id: int,
+) -> bool:
+    try:
+        # A rollback after an earlier failure expires every loaded row.
+        await db.refresh(item.event)
+        sent = await _notify(db, alert_id, bot_token, channel_id, item)
+        await db.commit()
+        return sent
+    except Exception:
+        await db.rollback()
+        logger.exception("sbom_notify_failed", deployment_id=deployment_id)
+        return False
+
+
 async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
     db: AsyncSession = ctx["db"]
     job_run = await start_job_run(db, "check_sbom_coverage")
@@ -86,30 +124,14 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
         to_notify = await unnotified_missing(db, now)
         alerts_sent = 0
         if to_notify:
-            alert_definition = (
-                await db.execute(
-                    select(AlertDefinitionDB).where(
-                        AlertDefinitionDB.name == ALERT_NAME,
-                        AlertDefinitionDB.is_enabled.is_(True),
-                    )
-                )
-            ).scalar_one_or_none()
-            bot_token = await get_slack_bot_token(db) if alert_definition else None
-            channel_id = await get_slack_leadership_channel(db) if bot_token else None
-
-            alert_id = alert_definition.id if alert_definition else None
-            if alert_id is not None and bot_token and channel_id:
+            config = await _resolve_alert_config(db)
+            if config is not None:
+                alert_id, bot_token, channel_id = config
+                # Read ids up front: a rollback expires every loaded row.
                 deployment_ids = [(i, i.event.deployment_id) for i in to_notify]
                 for item, deployment_id in deployment_ids:
-                    try:
-                        # A rollback after an earlier failure expires every loaded row.
-                        await db.refresh(item.event)
-                        if await _notify(db, alert_id, bot_token, channel_id, item):
-                            alerts_sent += 1
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-                        logger.exception("sbom_notify_failed", deployment_id=deployment_id)
+                    if await _notify_item(db, alert_id, bot_token, channel_id, item, deployment_id):
+                        alerts_sent += 1
 
         await db.refresh(job_run)
         job_run.projects_checked = check.checked

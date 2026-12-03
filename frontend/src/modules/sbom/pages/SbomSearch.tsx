@@ -122,9 +122,9 @@ export default function SbomSearch(): JSX.Element {
       {!tooShort && !isError && data && (
         <div className="space-y-2">
           {data.truncated && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <output className="block text-sm text-muted-foreground">
               Showing {data.items.length} of {data.total} - refine the query
-            </p>
+            </output>
           )}
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">

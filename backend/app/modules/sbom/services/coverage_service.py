@@ -31,18 +31,16 @@ def _status(
     return "never" if sbom_at is None else "ok"
 
 
-async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
-    projects = (
-        (
-            await db.execute(
-                select(ProjectDB)
-                .where(sbom_project_scope(), ProjectDB.github_repo.is_not(None))
-                .order_by(ProjectDB.name)
-            )
-        )
-        .scalars()
-        .all()
+async def _load_projects(db: AsyncSession) -> list[ProjectDB]:
+    result = await db.execute(
+        select(ProjectDB)
+        .where(sbom_project_scope(), ProjectDB.github_repo.is_not(None))
+        .order_by(ProjectDB.name)
     )
+    return list(result.scalars().all())
+
+
+async def _load_last_sbom(db: AsyncSession) -> dict[tuple[UUID, EnvironmentKind], datetime]:
     last_sbom: dict[tuple[UUID, EnvironmentKind], datetime] = {}
     sbom_rows = await db.execute(
         select(
@@ -60,9 +58,12 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
             # Suffixed environments (production-eu, production-us) fold into one kind.
             current = last_sbom.get((project_id, kind))
             last_sbom[(project_id, kind)] = max(current or received_at, received_at)
-    repos = (await db.execute(select(SbomRepositoryDB))).scalars().all()
-    by_name = {r.full_name.lower(): r for r in repos}
-    by_previous = {r.previous_full_name.lower(): r for r in repos if r.previous_full_name}
+    return last_sbom
+
+
+async def _load_last_events(
+    db: AsyncSession,
+) -> dict[tuple[str, EnvironmentKind], SbomDeployEventDB]:
     events = (
         (await db.execute(select(SbomDeployEventDB).order_by(SbomDeployEventDB.deployed_at)))
         .scalars()
@@ -73,37 +74,61 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
         kind = classify_environment(event.environment)
         if kind is not None:
             last_event[(event.repository_full_name.lower(), kind)] = event
+    return last_event
 
-    def latest_deploy(names: list[str], kind: EnvironmentKind) -> SbomDeployEventDB | None:
-        found = [e for n in names if (e := last_event.get((n, kind))) is not None]
-        return max(found, key=lambda e: e.deployed_at, default=None)
 
-    rows: list[CoverageRow] = []
-    for project in projects:
-        repo_name = project.github_repo or ""
-        key = repo_name.lower()
-        renamed = by_previous.get(key)
-        renamed_to = renamed.full_name if renamed and key not in by_name else None
-        names = [key] + ([renamed.full_name.lower()] if renamed is not None else [])
-        prod_deploy = latest_deploy(names, "production")
-        staging_deploy = latest_deploy(names, "staging")
-        prod_sbom = last_sbom.get((project.id, "production"))
-        staging_sbom = last_sbom.get((project.id, "staging"))
-        staging_status: Literal["ok", "missing", "never"] | None = None
-        if staging_deploy is not None or staging_sbom is not None:
-            staging_status = _status(staging_deploy, staging_sbom)
-        rows.append(
-            CoverageRow(
-                project_id=project.id,
-                project_name=project.name,
-                github_repo=repo_name,
-                repo_renamed_to=renamed_to,
-                last_deploy_at=prod_deploy.deployed_at if prod_deploy else None,
-                last_sbom_at=prod_sbom,
-                status=_status(prod_deploy, prod_sbom),
-                staging_status=staging_status,
-                staging_last_deploy_at=staging_deploy.deployed_at if staging_deploy else None,
-                staging_last_sbom_at=staging_sbom,
-            )
-        )
-    return rows
+def _latest_deploy(
+    last_event: dict[tuple[str, EnvironmentKind], SbomDeployEventDB],
+    names: list[str],
+    kind: EnvironmentKind,
+) -> SbomDeployEventDB | None:
+    found = [e for n in names if (e := last_event.get((n, kind))) is not None]
+    return max(found, key=lambda e: e.deployed_at, default=None)
+
+
+def _staging_status(
+    deploy: SbomDeployEventDB | None, sbom_at: datetime | None
+) -> Literal["ok", "missing", "never"] | None:
+    if deploy is None and sbom_at is None:
+        return None
+    return _status(deploy, sbom_at)
+
+
+def _build_row(
+    project: ProjectDB,
+    by_name: dict[str, SbomRepositoryDB],
+    by_previous: dict[str, SbomRepositoryDB],
+    last_sbom: dict[tuple[UUID, EnvironmentKind], datetime],
+    last_event: dict[tuple[str, EnvironmentKind], SbomDeployEventDB],
+) -> CoverageRow:
+    repo_name = project.github_repo or ""
+    key = repo_name.lower()
+    renamed = by_previous.get(key)
+    renamed_to = renamed.full_name if renamed and key not in by_name else None
+    names = [key] + ([renamed.full_name.lower()] if renamed is not None else [])
+    prod_deploy = _latest_deploy(last_event, names, "production")
+    staging_deploy = _latest_deploy(last_event, names, "staging")
+    prod_sbom = last_sbom.get((project.id, "production"))
+    staging_sbom = last_sbom.get((project.id, "staging"))
+    return CoverageRow(
+        project_id=project.id,
+        project_name=project.name,
+        github_repo=repo_name,
+        repo_renamed_to=renamed_to,
+        last_deploy_at=prod_deploy.deployed_at if prod_deploy else None,
+        last_sbom_at=prod_sbom,
+        status=_status(prod_deploy, prod_sbom),
+        staging_status=_staging_status(staging_deploy, staging_sbom),
+        staging_last_deploy_at=staging_deploy.deployed_at if staging_deploy else None,
+        staging_last_sbom_at=staging_sbom,
+    )
+
+
+async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
+    projects = await _load_projects(db)
+    last_sbom = await _load_last_sbom(db)
+    repos = (await db.execute(select(SbomRepositoryDB))).scalars().all()
+    by_name = {r.full_name.lower(): r for r in repos}
+    by_previous = {r.previous_full_name.lower(): r for r in repos if r.previous_full_name}
+    last_event = await _load_last_events(db)
+    return [_build_row(p, by_name, by_previous, last_sbom, last_event) for p in projects]

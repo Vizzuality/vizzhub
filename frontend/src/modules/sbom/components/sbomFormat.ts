@@ -10,8 +10,12 @@ export function formatDate(iso: string): string {
   return iso.slice(0, 10);
 }
 
+export function licenseName(entry: Record<string, unknown>): string {
+  return typeof entry.name === 'string' ? entry.name : 'unknown';
+}
+
 export function licenseLabel(entry: Record<string, unknown>): string {
-  return `${String(entry.name ?? 'unknown')} (${Number(entry.count ?? 0)})`;
+  return `${licenseName(entry)} (${Number(entry.count ?? 0)})`;
 }
 
 export function documentLabel(doc: DocumentSummary): string {

@@ -4,10 +4,11 @@ from urllib.parse import unquote
 
 from app.modules.sbom.services.cyclonedx import normalize_name
 
-_QUERY = re.compile(r"\s*([^<>=\s]+)\s*(?:(<=|>=|==|<|>|=)\s*(\S+))?\s*")
+# Possessive quantifiers (3.11+) keep every pattern linear on adversarial input.
+_QUERY = re.compile(r"\s*+([^<>=\s]++)\s*+(?:(<=|>=|==|<|>|=)\s*+(\S++))?\s*+")
 _TOKENS = re.compile(r"\d+|[A-Za-z]+")
-_NAME_AT_VERSION = re.compile(r"\s*(@?[^@<>=\s]+)@([^@<>=\s]+)\s*")
-_PURL = re.compile(r"\s*pkg:([A-Za-z0-9.+-]+)/([^?#\s]+?)(?:@([^@?#\s]+))?(?:[?#]\S*)?\s*")
+_NAME_AT_VERSION = re.compile(r"\s*+(@?+[^@<>=\s]++)@([^@<>=\s]++)\s*+")
+_PURL = re.compile(r"\s*+pkg:([A-Za-z0-9.+-]++)/([^?#\s]++)(?:[?#]\S*+)?\s*+")
 # Ecosystems whose component name carries the purl namespace (`@scope/pkg`, Go module paths).
 _NAMESPACED_TYPES = {"npm", "golang"}
 
@@ -19,8 +20,16 @@ class PackageQuery:
     version: str | None
 
 
+def _split_purl_version(value: str) -> tuple[str, str | None]:
+    head, sep, tail = value.rpartition("@")
+    if sep and head and tail:
+        return head, tail
+    return value, None
+
+
 def _parse_purl(match: re.Match[str]) -> PackageQuery:
-    purl_type, path, version = match.groups()
+    purl_type, path_and_version = match.groups()
+    path, version = _split_purl_version(path_and_version)
     segments = [unquote(s) for s in path.strip("/").split("/") if s]
     if not segments:
         raise ValueError("Invalid purl: missing name")
