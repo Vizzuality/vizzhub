@@ -487,7 +487,7 @@ Find which projects ship a package, optionally within a version range. Gated `sb
 | `package` | string | yes | Name with optional constraint (`openssl`, `openssl < 3.0.15`, `lodash@4.17.21`, purl `pkg:npm/lodash@4.17.21`, prefix `log4j*`) |
 | `include_history` | bool | no | Also search superseded SBOMs (default false) |
 
-**Returns:** JSON `{items, total, truncated}`; each item has project, component, environment, package, version, purl, commit, image, digest, `received_at`, `is_current` and the project SBOM `url`. `truncated: true` means the list is incomplete. A bad query returns `{error}`. Default search covers live projects only; finished projects' delivery SBOMs appear only with `include_history=true` or via `sbom_get_project`.
+**Returns:** JSON `{items, total, truncated}`; each item has project, component, environment, `environment_kind`, package, version, purl, commit, image, digest, `received_at`, `is_current` and the project SBOM `url`. `truncated: true` means the list is incomplete. A bad query returns `{error}`. Default search covers live projects' production environments only (`include_staging=true` adds staging); finished projects' delivery SBOMs appear only with `include_history=true` or via `sbom_get_project`.
 
 ### `sbom_get_project`
 

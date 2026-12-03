@@ -52,6 +52,7 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
     for project_id, environment, received_at in sbom_rows.tuples().all():
         kind = classify_environment(environment)
         if kind is not None:
+            # Suffixed environments (production-eu, production-us) fold into one kind.
             current = last_sbom.get((project_id, kind))
             last_sbom[(project_id, kind)] = max(current or received_at, received_at)
     repos = (await db.execute(select(SbomRepositoryDB))).scalars().all()

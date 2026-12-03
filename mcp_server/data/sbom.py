@@ -25,10 +25,14 @@ def _document(summary: DocumentSummary) -> dict:
     return summary.model_dump(mode="json")
 
 
-async def search(session: AsyncSession, package: str, include_history: bool) -> dict:
+async def search(
+    session: AsyncSession, package: str, include_history: bool, include_staging: bool = False
+) -> dict:
     """Search hits (with project URL) plus total/truncated; `error` on a bad query."""
     try:
-        result = await search_packages(session, package, include_history=include_history)
+        result = await search_packages(
+            session, package, include_history=include_history, include_staging=include_staging
+        )
     except ValueError as exc:
         return {"error": str(exc)}
     items = [

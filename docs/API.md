@@ -1220,13 +1220,13 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/sbom/search?q=<package>[&include_history=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. `400` on an invalid query. |
+| GET | `/sbom/search?q=<package>[&include_history=false&include_staging=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. Production environments only unless `include_staging=true` (independent of `include_history`); hits carry `environment_kind`. `400` on an invalid query. |
 | GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`). |
-| GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment. |
+| GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment, production first, then staging (`environment_kind`). |
 | GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200). |
 | GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
 | GET | `/sbom/documents/{document_id}/download[?format=cyclonedx\|spdx]` | One document as JSON (CycloneDX as received, or converted to SPDX 2.3). `404` / `502` (stored file unavailable). |
-| GET | `/sbom/projects/{project_id}/download[?format=cyclonedx\|spdx]` | ZIP of the project's current documents. `404` / `502`. |
+| GET | `/sbom/projects/{project_id}/download[?format=cyclonedx\|spdx]` | ZIP of the project's current production documents (staging excluded; download a staging document individually). `404` / `502`. |
 
 ---
 

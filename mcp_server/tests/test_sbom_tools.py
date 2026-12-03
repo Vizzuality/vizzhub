@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -35,11 +35,12 @@ async def _document(
     *,
     current: bool,
     received_at: datetime,
+    environment: str = "production",
 ) -> SbomDocumentDB:
     document = SbomDocumentDB(
         repository_id=repository_id,
         component="api",
-        environment="production",
+        environment=environment,
         image="ghcr.io/acme/img",
         digest=f"sha256:{seq:064d}",
         commit_sha=f"{seq:040x}",
@@ -107,6 +108,28 @@ async def test_sbom_search_returns_hits_with_url(db_session, seed_sbom) -> None:
     assert hit["version"] == "3.0.16"
     assert hit["project_name"] == "Atlas"
     assert hit["url"] == f"https://hub.vizzuality.com/projects/{seed_sbom['project_id']}/sbom"
+
+
+@pytest.mark.asyncio
+async def test_sbom_search_staging_opt_in(db_session, seed_sbom) -> None:
+    project_id = seed_sbom["project_id"]
+    project = await db_session.get(ProjectDB, UUID(project_id))
+    await _document(
+        db_session, project, 777, 3, [("openssl", "3.0.17")],
+        current=True, received_at=NOW, environment="staging",
+    )
+    await db_session.commit()
+    server = create_mcp_server()
+    async with override_session(db_session):
+        default = _parse(await server.call_tool("sbom_search", {"package": "openssl"}))
+        staging = _parse(
+            await server.call_tool(
+                "sbom_search", {"package": "openssl", "include_staging": True}
+            )
+        )
+    assert [h["version"] for h in default["items"]] == ["3.0.16"]
+    assert default["items"][0]["environment_kind"] == "production"
+    assert sorted(h["environment_kind"] for h in staging["items"]) == ["production", "staging"]
 
 
 @pytest.mark.asyncio

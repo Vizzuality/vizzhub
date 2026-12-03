@@ -3,7 +3,8 @@
 import re
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+import structlog
+from sqlalchemy import Case, Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB
@@ -20,10 +21,37 @@ from app.modules.sbom.schemas import (
     SearchResult,
 )
 from app.modules.sbom.scope import sbom_project_scope
+from app.modules.sbom.services.environments import (
+    EnvironmentKind,
+    classify_environment,
+    environment_kind_clause,
+)
 from app.modules.sbom.services.versions import matches, parse_query
 
 MAX_PAGE_SIZE = 200
 MIN_PREFIX_LENGTH = 2
+
+logger = structlog.get_logger()
+
+
+def _kind_of(document: SbomDocumentDB) -> EnvironmentKind:
+    kind = classify_environment(document.environment)
+    if kind is None:
+        logger.warning(
+            "sbom_environment_unclassified",
+            document_id=str(document.id),
+            environment=document.environment,
+        )
+        return "production"
+    return kind
+
+
+def _kind_order() -> Case[int]:
+    return case(
+        (environment_kind_clause(SbomDocumentDB.environment, "production"), 0),
+        (environment_kind_clause(SbomDocumentDB.environment, "staging"), 1),
+        else_=2,
+    )
 
 
 def _escape_like(value: str) -> str:
@@ -31,10 +59,15 @@ def _escape_like(value: str) -> str:
 
 
 async def search_packages(
-    db: AsyncSession, query: str, include_history: bool = False, limit: int = 200
+    db: AsyncSession,
+    query: str,
+    include_history: bool = False,
+    include_staging: bool = False,
+    limit: int = 200,
 ) -> SearchResult:
     """Find packages by name and optional version constraint.
 
+    Production documents only unless `include_staging`, independent of `include_history`.
     `items` holds at most `limit` hits; `total` is the exact number of matches
     after the version filter and `truncated` is true when `total` exceeds `limit`.
     Raises ValueError on a malformed query or a prefix shorter than 2 characters.
@@ -58,6 +91,8 @@ async def search_packages(
         )
     else:
         stmt = stmt.where(SbomComponentDB.normalized_name == name)
+    kinds: list[EnvironmentKind] = ["production", "staging"] if include_staging else ["production"]
+    stmt = stmt.where(or_(*(environment_kind_clause(SbomDocumentDB.environment, k) for k in kinds)))
     if not include_history:
         stmt = stmt.where(SbomDocumentProjectDB.is_current.is_(True), sbom_project_scope())
     stmt = stmt.order_by(
@@ -78,6 +113,7 @@ async def search_packages(
                 project_name=project.name,
                 component=document.component,
                 environment=document.environment,
+                environment_kind=_kind_of(document),
                 package=component.name,
                 version=component.version,
                 type=component.type,
@@ -97,6 +133,7 @@ def _summary(document: SbomDocumentDB, is_current: bool) -> DocumentSummary:
         id=document.id,
         component=document.component,
         environment=document.environment,
+        environment_kind=_kind_of(document),
         image=document.image,
         digest=document.digest,
         commit_sha=document.commit_sha,
@@ -121,14 +158,18 @@ def _project_documents(project_id: UUID) -> Select[tuple[SbomDocumentDB, bool]]:
 
 async def get_project_current(db: AsyncSession, project_id: UUID) -> list[DocumentSummary]:
     stmt = _project_documents(project_id).where(SbomDocumentProjectDB.is_current.is_(True))
-    stmt = stmt.order_by(SbomDocumentDB.component, SbomDocumentDB.environment)
+    stmt = stmt.order_by(_kind_order(), SbomDocumentDB.component, SbomDocumentDB.environment)
     return [_summary(doc, cur) for doc, cur in (await db.execute(stmt)).all()]
 
 
 async def get_project_history(
     db: AsyncSession, project_id: UUID, limit: int = 50
 ) -> list[DocumentSummary]:
-    stmt = _project_documents(project_id).order_by(SbomDocumentDB.received_at.desc()).limit(limit)
+    stmt = (
+        _project_documents(project_id)
+        .order_by(_kind_order(), SbomDocumentDB.received_at.desc())
+        .limit(limit)
+    )
     return [_summary(doc, cur) for doc, cur in (await db.execute(stmt)).all()]
 
 

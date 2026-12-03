@@ -21,19 +21,21 @@ def _empty_project(project_id: str) -> str:
 
 
 @mcp_requires(Action.SBOM_VIEW)
-async def sbom_search(package: str, include_history: bool = False) -> str:
+async def sbom_search(
+    package: str, include_history: bool = False, include_staging: bool = False
+) -> str:
     """Find which projects ship a software package, optionally in a version range.
 
     Answers "which projects run package X?" and "who is affected by a
     vulnerable version?". Returns JSON `{items, total, truncated}`. Each item
     has project_id, project_name, component, environment, package, version,
-    type, purl, commit_sha, image, digest, received_at, is_current and the
+    environment_kind (production or staging), type, purl, commit_sha, image, digest, received_at, is_current and the
     project SBOM page `url`. If `truncated` is true the list is INCOMPLETE:
     `total` is the real match count, so narrow the query. A bad query returns
     `{error}` with the reason; fix the query and retry.
 
     The default search covers the current production SBOMs of LIVE projects
-    only. Finished projects (their delivery SBOM) appear only with
+    only, production environments only by default (staging is hidden). Finished projects (their delivery SBOM) appear only with
     include_history=true, which also searches superseded SBOMs, or through
     sbom_get_project for a known project.
 
@@ -44,9 +46,12 @@ async def sbom_search(package: str, include_history: bool = False) -> str:
             `pkg:npm/lodash@4.17.21` (qualifiers ignored), or a prefix `log4j*`
             (at least 2 characters before the `*`). Names are case-insensitive.
         include_history: Include superseded SBOMs (is_current=false).
+        include_staging: Also include staging environments (default false: production only).
     """
     async with get_read_session() as session:
-        result = await sbom_data.search(session, package, include_history)
+        result = await sbom_data.search(
+            session, package, include_history, include_staging
+        )
     return to_json(result)
 
 
@@ -64,7 +69,8 @@ async def sbom_get_project(
     commit_sha, ref, generator, received_at, component_count, counts_by_type,
     licenses, is_current and `components` = `{items, total, page, page_size}`
     (items: name, version, type, purl, licenses). "Current" means the live
-    production SBOM (finished projects: the delivery SBOM). An unknown or
+    SBOM per component and environment; production documents are listed first, then
+    staging (see environment_kind). An unknown or
     invalid project_id returns an empty `documents` list. If `components.total`
     exceeds page_size, request further pages; the list is otherwise incomplete.
 

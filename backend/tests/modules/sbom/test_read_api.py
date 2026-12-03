@@ -531,3 +531,75 @@ async def test_download_storage_unavailable_returns_502(
 
     assert single.status_code == 502
     assert zipped.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_search_staging_opt_in(client: AsyncClient, db_session: AsyncSession) -> None:
+    project = await _project(db_session)
+    await _document(db_session, project, [("requests", "2.31.0")], environment="production")
+    await _document(db_session, project, [("requests", "2.30.0")], environment="staging-eu")
+    await _document(
+        db_session, project, [("requests", "2.29.0")], environment="staging", current=False
+    )
+
+    default = (await client.get("/api/sbom/search", params={"q": "requests"})).json()
+    history = (
+        await client.get("/api/sbom/search", params={"q": "requests", "include_history": "true"})
+    ).json()
+    staging = (
+        await client.get("/api/sbom/search", params={"q": "requests", "include_staging": "true"})
+    ).json()
+    both = (
+        await client.get(
+            "/api/sbom/search",
+            params={"q": "requests", "include_staging": "true", "include_history": "true"},
+        )
+    ).json()
+
+    assert [h["version"] for h in default["items"]] == ["2.31.0"]
+    assert default["items"][0]["environment_kind"] == "production"
+    assert [h["version"] for h in history["items"]] == ["2.31.0"]
+    assert sorted(h["version"] for h in staging["items"]) == ["2.30.0", "2.31.0"]
+    assert {h["environment"]: h["environment_kind"] for h in staging["items"]} == {
+        "production": "production",
+        "staging-eu": "staging",
+    }
+    assert len(both["items"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_project_current_orders_production_first(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session)
+    await _document(db_session, project, component="a", environment="staging")
+    await _document(db_session, project, component="z", environment="production-eu")
+    await _document(db_session, project, component="m", environment="production")
+
+    rows = (await client.get(f"/api/sbom/projects/{project.id}")).json()
+    history = (await client.get(f"/api/sbom/projects/{project.id}/history")).json()
+
+    expected = [("production", "m"), ("production", "z"), ("staging", "a")]
+    assert [(r["environment_kind"], r["component"]) for r in rows] == expected
+    assert [r["environment_kind"] for r in history] == ["production", "production", "staging"]
+
+
+@pytest.mark.asyncio
+async def test_project_zip_is_production_only(
+    client: AsyncClient, db_session: AsyncSession, stored: dict[str, bytes]
+) -> None:
+    project = await _project(db_session)
+    prod = await _document(db_session, project, [("a", "1")], component="api")
+    stg = await _document(db_session, project, [("a", "1")], component="api", environment="staging")
+    for doc in (prod, stg):
+        stored[doc.storage_key] = _bom([{"type": "library", "name": "a", "version": "1"}])
+
+    response = await client.get(f"/api/sbom/projects/{project.id}/download")
+    single = await client.get(f"/api/sbom/documents/{stg.id}/download")
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.namelist() == [
+            f"{project.code}-api-production-{prod.commit_sha[:7]}.cdx.json"
+        ]
+    assert single.status_code == 200

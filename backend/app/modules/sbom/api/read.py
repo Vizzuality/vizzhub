@@ -27,6 +27,7 @@ from app.modules.sbom.schemas import (
     SearchResult,
 )
 from app.modules.sbom.services import coverage_service, query_service, storage
+from app.modules.sbom.services.environments import environment_kind_clause
 from app.modules.sbom.services.spdx import cyclonedx_to_spdx
 
 logger = structlog.get_logger()
@@ -91,10 +92,11 @@ async def search(
     _user: ViewUser,
     q: Annotated[str, Query(min_length=1, max_length=200)],
     include_history: bool = False,
+    include_staging: bool = False,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
 ) -> SearchResult:
     try:
-        return await query_service.search_packages(db, q, include_history, limit)
+        return await query_service.search_packages(db, q, include_history, include_staging, limit)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
 
@@ -218,6 +220,7 @@ async def download_project(
                 .where(
                     SbomDocumentProjectDB.project_id == project_id,
                     SbomDocumentProjectDB.is_current.is_(True),
+                    environment_kind_clause(SbomDocumentDB.environment, "production"),
                 )
                 .order_by(SbomDocumentDB.component, SbomDocumentDB.environment)
             )

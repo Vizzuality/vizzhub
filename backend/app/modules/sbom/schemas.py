@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.modules.sbom.services.environments import EnvironmentKind
+
 
 class IngestResult(BaseModel):
     document_id: UUID
@@ -22,6 +24,7 @@ class SearchHit(BaseModel):
     project_name: str
     component: str
     environment: str
+    environment_kind: EnvironmentKind
     package: str
     version: str | None
     type: str
@@ -43,6 +46,7 @@ class DocumentSummary(BaseModel):
     id: UUID
     component: str
     environment: str
+    environment_kind: EnvironmentKind
     image: str
     digest: str
     commit_sha: str

@@ -1,4 +1,7 @@
-"""Flags production deploys that never produced an SBOM."""
+"""Flags deploys that never produced an SBOM.
+
+Both environment kinds are recorded and checked; alerts are production-only.
+"""
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -99,7 +102,7 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckR
 
 
 async def unnotified_missing(db: AsyncSession, now: datetime) -> list[MissingSbom]:
-    """Production missing deploys still waiting for an alert; failed sends are retried on later runs."""
+    """Production missing deploys still awaiting an alert; failed sends retry on later runs."""
     result = await db.execute(
         select(SbomDeployEventDB).where(
             SbomDeployEventDB.status == "missing",
