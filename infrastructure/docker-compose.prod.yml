@@ -1,5 +1,8 @@
 # Production Docker Compose
 #
+# Third-party images are pinned by digest: the SBOM step in deploy.yml scans the same
+# references, so keep both in sync when bumping them.
+#
 # Deployed to EC2 via GitHub Actions pipeline.
 # Environment variables set by deploy workflow: ECR_URI, TAG
 # Application secrets in .env file (created by deploy pipeline from Secrets Manager)
@@ -62,7 +65,7 @@ services:
       disable: true
 
   alloy:
-    image: grafana/alloy:v1.14.2
+    image: grafana/alloy:v1.14.2@sha256:eadfe35ea52b26cbec4d4d780fbcc31edb31108c1c9e537ca59557a5a102c712
     container_name: hub-alloy
     volumes:
       - ./alloy-config.alloy:/etc/alloy/config.alloy
@@ -77,7 +80,7 @@ services:
       disable: true
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: hub-redis
     restart: unless-stopped
     healthcheck:

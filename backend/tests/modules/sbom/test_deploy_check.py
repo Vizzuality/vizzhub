@@ -57,7 +57,9 @@ async def _event(
     return event
 
 
-async def _document(db: AsyncSession, component: str = "api") -> None:
+async def _document(
+    db: AsyncSession, component: str = "api", expected: list[str] | None = None
+) -> None:
     if await db.get(SbomRepositoryDB, REPO_ID) is None:
         db.add(SbomRepositoryDB(repository_id=REPO_ID, full_name=REPO))
         await db.flush()
@@ -77,6 +79,7 @@ async def _document(db: AsyncSession, component: str = "api") -> None:
             component_count=0,
             counts_by_type={},
             licenses=[],
+            expected_components=expected,
         )
     )
     await db.flush()
@@ -104,6 +107,35 @@ async def test_platform_document_alone_does_not_cover_deploy(
 
 
 @pytest.mark.asyncio
+async def test_partial_upload_is_missing_with_failed_components(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    await _document(db_session, component="api", expected=["api", "client", "worker"])
+    event = await _event(db_session, timedelta(hours=1))
+    missing = (await check_pending_deploys(db_session, NOW)).missing
+    assert [m.event for m in missing] == [event]
+    assert event.status == "missing"
+    assert event.missing_components == ["client", "worker"]
+
+
+@pytest.mark.asyncio
+async def test_rerun_filling_the_gap_flips_to_ok(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    await _document(db_session, component="api", expected=["api", "client"])
+    event = await _event(db_session, timedelta(hours=1))
+    await check_pending_deploys(db_session, NOW)
+    assert event.status == "missing"
+
+    await _document(db_session, component="client", expected=["api", "client"])
+    await check_pending_deploys(db_session, NOW)
+    assert event.status == "ok"
+    assert event.missing_components is None
+
+
+@pytest.mark.asyncio
 async def test_marks_missing_after_grace(db_session: AsyncSession, default_program: str) -> None:
     project = await _project(db_session)
     event = await _event(db_session, timedelta(hours=1))
@@ -111,6 +143,7 @@ async def test_marks_missing_after_grace(db_session: AsyncSession, default_progr
     assert [m.event for m in missing] == [event]
     assert missing[0].project_names == [project.name]
     assert event.status == "missing"
+    assert event.missing_components == []
 
 
 @pytest.mark.asyncio
@@ -216,7 +249,9 @@ async def _enable_alert(db: AsyncSession) -> AlertDefinitionDB:
         MessageTemplateDB(
             alert_definition_id=definition.id,
             template_type="initial",
-            message_template="{repository}|{commit_short}|{project_name}|{coverage_url}",
+            message_template=(
+                "{repository}|{commit_short}|{project_name}|{missing_components}|{coverage_url}"
+            ),
             is_active=True,
         )
     )
@@ -272,7 +307,9 @@ async def test_worker_notifies_leadership_when_enabled(
     result = await job.check_sbom_coverage({"db": db_session})
 
     assert result["alerts_sent"] == 1
-    assert sent == [("C123", f"acme/widget|{SHA[:7]}|{project.name}|{job.COVERAGE_URL}")]
+    assert sent == [
+        ("C123", f"acme/widget|{SHA[:7]}|{project.name}|every component|{job.COVERAGE_URL}")
+    ]
     await db_session.refresh(event)
     assert event.notified_at is not None
 

@@ -24,7 +24,8 @@ COVERAGE_URL = f"{HUB_BASE_URL}/sbom/coverage"
 SHORT_SHA_LENGTH = 7
 FALLBACK_TEMPLATE = (
     ":warning: Production deploy without SBOM: *{repository}* ({environment}) "
-    "commit {commit_short} · project *{project_name}*. <{coverage_url}|SBOM coverage>"
+    "commit {commit_short} · project *{project_name}* · missing: {missing_components}. "
+    "<{coverage_url}|SBOM coverage>"
 )
 
 
@@ -44,6 +45,7 @@ async def _notify(
             "environment": event.environment,
             "commit_short": event.commit_sha[:SHORT_SHA_LENGTH],
             "project_name": ", ".join(item.project_names),
+            "missing_components": ", ".join(event.missing_components or []) or "every component",
             "coverage_url": COVERAGE_URL,
         },
     )

@@ -1178,6 +1178,7 @@ Content-Type: application/json
 X-Sbom-Image: <image name, without tag or digest>
 X-Sbom-Digest: sha256:<64 hex>
 X-Sbom-Component: <lowercase component, e.g. api>
+X-Sbom-Expected-Components: <optional, comma-separated components the run meant to upload>
 
 <gzipped CycloneDX JSON>
 ```
@@ -1211,10 +1212,12 @@ without an SBOM. Missing-SBOM Slack alerts are sent for production deploys only.
 with `{"result": "recorded" | "ignored"}`, or `200` `{"result": "pong"}` for `ping`. Errors: `400`
 invalid JSON, `401` bad signature, `413` body too large, `503` secret not configured.
 
-The coverage check is per deploy commit and environment, not per component: a deploy counts as
-covered once any image or source SBOM for that commit and environment arrives, so a multi-image deploy
-where only one image uploads is still `ok`. The generated platform-services document does not count: a
-deploy that uploaded only that document stays `missing`.
+The coverage check is per component: a deploy is `ok` when every component listed in
+`X-Sbom-Expected-Components` by its uploads has an image or source SBOM for that commit and
+environment. A partial upload stays `missing` and the event records the components that failed
+(`missing_components`, also in the Slack alert); a later re-run that uploads them flips it to `ok`.
+Uploads without the header (older action versions) only count themselves. The generated
+platform-services document does not count: a deploy that uploaded only that document stays `missing`.
 
 ### Read endpoints
 

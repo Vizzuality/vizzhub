@@ -58,6 +58,9 @@ class SbomDocumentDB(Base):
     component_count: Mapped[int] = mapped_column(Integer, nullable=False)
     counts_by_type: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     licenses: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    # Every component the uploading run meant to send (X-Sbom-Expected-Components),
+    # so a deploy with one failed image is not counted as covered. None: older action.
+    expected_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

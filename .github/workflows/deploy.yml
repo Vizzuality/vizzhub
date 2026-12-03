@@ -395,20 +395,20 @@ jobs:
           done
           exit 1
 
-      # The images just deployed, as docker-compose.prod.yml runs them (the worker
+      # The images just deployed, same references as docker-compose.prod.yml (the worker
       # shares the backend image). Neither step can fail the deploy.
       - name: Login to Amazon ECR (SBOM scan)
         uses: aws-actions/amazon-ecr-login@4282e2b4f4018fbb1d76a177de8ce052de19b55e  # v2
         continue-on-error: true
 
       - name: SBOM
-        uses: Vizzuality/sbom@e399d3ee1d90691ff5ec84115fef6e53e5fb1f83  # v1.0.0
+        uses: Vizzuality/sbom@ffda9ec0bbb658c13cadf9f723b299845f618c61  # v1.1.0
         with:
           images: |
             backend=${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/hub/backend:${{ github.sha }}
             frontend=${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/hub/frontend:${{ github.sha }}
-            redis=redis:7-alpine
-            alloy=grafana/alloy:v1.14.2
+            redis=redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+            alloy=grafana/alloy:v1.14.2@sha256:eadfe35ea52b26cbec4d4d780fbcc31edb31108c1c9e537ca59557a5a102c712
 
       - name: Deployment summary
         if: success()

@@ -31,6 +31,7 @@ MAX_COMPRESSED_BYTES = 10 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_LENGTH = 512
 MAX_COMPONENTS = 100_000
+MAX_EXPECTED_COMPONENTS = 100
 # 7 bound columns per component row; asyncpg caps a statement at 32767 params.
 COMPONENT_BATCH_SIZE = 1000
 
@@ -59,6 +60,7 @@ class SbomHeaders:
     image: str
     digest: str
     component: str
+    expected_components: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -97,7 +99,22 @@ def parse_headers(headers: Mapping[str, str]) -> SbomHeaders:
     component = headers.get("x-sbom-component", "")
     if not _COMPONENT.fullmatch(component):
         raise IngestRejectedError(400, "invalid_component")
-    return SbomHeaders(image=image, digest=digest, component=component)
+    return SbomHeaders(
+        image=image,
+        digest=digest,
+        component=component,
+        expected_components=_parse_expected(headers.get("x-sbom-expected-components")),
+    )
+
+
+def _parse_expected(value: str | None) -> list[str] | None:
+    """Comma-separated components the run meant to upload; absent for older actions."""
+    if value is None or not value.strip():
+        return None
+    names = sorted({name.strip() for name in value.split(",") if name.strip()})
+    if len(names) > MAX_EXPECTED_COMPONENTS or not all(_COMPONENT.fullmatch(n) for n in names):
+        raise IngestRejectedError(400, "invalid_expected_components")
+    return names
 
 
 def check_content_length(value: str | None) -> int | None:
@@ -316,6 +333,7 @@ async def ingest(
             component_count=len(parsed.components),
             counts_by_type=parsed.counts_by_type,
             licenses=parsed.licenses,
+            expected_components=headers.expected_components,
         )
         .on_conflict_do_nothing(constraint="uq_sbom_documents_deploy")
         .returning(SbomDocumentDB.id)

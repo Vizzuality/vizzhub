@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
@@ -33,27 +33,39 @@ class DeployCheckResult:
     missing: list[MissingSbom]
 
 
-async def _has_sbom(db: AsyncSession, event: SbomDeployEventDB) -> bool:
-    return bool(
-        await db.scalar(
-            select(
-                exists().where(
-                    SbomDocumentDB.repository_id == event.repository_id,
-                    SbomDocumentDB.commit_sha == event.commit_sha,
-                    SbomDocumentDB.environment == event.environment,
-                    # A platform document alone must not hide failed image scans.
-                    SbomDocumentDB.component != PLATFORM_COMPONENT,
-                )
-            )
+async def _missing_components(db: AsyncSession, event: SbomDeployEventDB) -> list[str] | None:
+    """Components of the deploy without an SBOM: None when covered, [] when none arrived.
+
+    Each upload carries the components its run meant to send, so an image that
+    failed to scan is still expected. Documents from older actions declare
+    nothing and only count themselves.
+    """
+    rows = await db.execute(
+        select(SbomDocumentDB.component, SbomDocumentDB.expected_components).where(
+            SbomDocumentDB.repository_id == event.repository_id,
+            SbomDocumentDB.commit_sha == event.commit_sha,
+            SbomDocumentDB.environment == event.environment,
+            # A platform document alone must not hide failed image scans.
+            SbomDocumentDB.component != PLATFORM_COMPONENT,
         )
     )
+    uploaded: set[str] = set()
+    expected: set[str] = set()
+    for component, declared in rows.all():
+        uploaded.add(component)
+        expected.update(declared or ())
+    if not uploaded:
+        return []
+    missing = sorted(expected - uploaded - {PLATFORM_COMPONENT})
+    return missing or None
 
 
 async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckResult:
     """Classify pending deploys and re-check recent missing ones.
 
-    The SBOM test is per deploy commit and environment, not per component: a
-    multi-image deploy counts as covered once any of its images uploaded.
+    A deploy is covered when every component its run declared has an SBOM for
+    the deploy commit and environment; a partial upload stays `missing` and
+    records which components failed.
     A `missing` deploy flips to `ok` when its SBOM arrives late (a manual
     re-run), as long as it is within LOOKBACK. Pending deploys older than
     LOOKBACK (worker down) are set to `ignored` instead of waiting forever.
@@ -82,16 +94,21 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckR
     events = result.scalars().all()
     missing: list[MissingSbom] = []
     for event in events:
-        if await _has_sbom(db, event):
+        missing_components = await _missing_components(db, event)
+        if missing_components is None:
             event.status = "ok"
+            event.missing_components = None
             continue
         if event.status == "missing":
+            # A re-run may have filled part of the gap since the alert.
+            event.missing_components = missing_components
             continue
         projects = await find_projects_for_repo(db, event.repository_id, event.repository_full_name)
         if not projects:
             event.status = "ignored"
             continue
         event.status = "missing"
+        event.missing_components = missing_components
         missing.append(
             MissingSbom(
                 event=event,

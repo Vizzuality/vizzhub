@@ -183,6 +183,19 @@ async def test_ingest_creates_document_components_and_current_link(
 
 
 @pytest.mark.asyncio
+async def test_ingest_stores_expected_components(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    await _project(db_session, "SBI1E")
+    response = await _post(client, **{"X-Sbom-Expected-Components": " worker,api, api ,"})
+
+    assert response.status_code == 201, response.text
+    doc = await db_session.get(SbomDocumentDB, UUID(response.json()["document_id"]))
+    assert doc is not None
+    assert doc.expected_components == ["api", "worker"]
+
+
+@pytest.mark.asyncio
 async def test_ingest_is_idempotent(
     client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
 ) -> None:
@@ -383,6 +396,11 @@ async def test_ingest_rejects_unsupported_environment(
         ({"X-Sbom-Image": None}, "invalid_image"),
         ({"Content-Encoding": "identity"}, "unsupported_encoding"),
         ({"Content-Encoding": None}, "unsupported_encoding"),
+        ({"X-Sbom-Expected-Components": "api,Client"}, "invalid_expected_components"),
+        (
+            {"X-Sbom-Expected-Components": ",".join(f"c{i}" for i in range(101))},
+            "invalid_expected_components",
+        ),
     ],
 )
 @pytest.mark.asyncio
