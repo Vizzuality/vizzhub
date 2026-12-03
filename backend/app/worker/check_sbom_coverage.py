@@ -8,7 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.notifications.public import AlertDefinitionDB, AlertService, SlackService
-from app.modules.sbom.services.deploy_check import MissingSbom, check_pending_deploys
+from app.modules.sbom.services.deploy_check import (
+    MissingSbom,
+    check_pending_deploys,
+    unnotified_missing,
+)
 from app.utils.slack import get_slack_bot_token, get_slack_leadership_channel
 from app.worker.utils import complete_job_run, complete_with_error, start_job_run
 
@@ -26,15 +30,13 @@ FALLBACK_TEMPLATE = (
 
 async def _notify(
     db: AsyncSession,
-    alert_definition: AlertDefinitionDB,
+    alert_id: int,
     bot_token: str,
     channel_id: str,
     item: MissingSbom,
 ) -> bool:
     event = item.event
-    template = (
-        await AlertService.get_template(db, alert_definition.id, "initial") or FALLBACK_TEMPLATE
-    )
+    template = await AlertService.get_template(db, alert_id, "initial") or FALLBACK_TEMPLATE
     message = AlertService.render_template(
         template,
         {
@@ -50,7 +52,7 @@ async def _notify(
     await AlertService.log_notification(
         db=db,
         project_id=item.project_ids[0],
-        alert_definition_id=alert_definition.id,
+        alert_definition_id=alert_id,
         channel_id=channel_id,
         message=message,
         status="sent" if ok else "failed",
@@ -76,36 +78,48 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
     logger.info("job_started", job_name="check_sbom_coverage", job_run_id=str(job_run.id))
 
     try:
-        missing = await check_pending_deploys(db, datetime.now(UTC))
+        now = datetime.now(UTC)
+        await check_pending_deploys(db, now)
         # Commit statuses first: the coverage view must reflect them even with the alert off.
         await db.commit()
 
+        to_notify = await unnotified_missing(db, now)
         alerts_sent = 0
-        alert_definition = (
-            await db.execute(
-                select(AlertDefinitionDB).where(
-                    AlertDefinitionDB.name == ALERT_NAME,
-                    AlertDefinitionDB.is_enabled.is_(True),
+        if to_notify:
+            alert_definition = (
+                await db.execute(
+                    select(AlertDefinitionDB).where(
+                        AlertDefinitionDB.name == ALERT_NAME,
+                        AlertDefinitionDB.is_enabled.is_(True),
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        bot_token = await get_slack_bot_token(db) if alert_definition else None
-        channel_id = await get_slack_leadership_channel(db) if bot_token else None
+            ).scalar_one_or_none()
+            bot_token = await get_slack_bot_token(db) if alert_definition else None
+            channel_id = await get_slack_leadership_channel(db) if bot_token else None
 
-        if alert_definition and bot_token and channel_id:
-            for item in missing:
-                if await _notify(db, alert_definition, bot_token, channel_id, item):
-                    alerts_sent += 1
-            await db.commit()
+            alert_id = alert_definition.id if alert_definition else None
+            if alert_id is not None and bot_token and channel_id:
+                deployment_ids = [(i, i.event.deployment_id) for i in to_notify]
+                for item, deployment_id in deployment_ids:
+                    try:
+                        # A rollback after an earlier failure expires every loaded row.
+                        await db.refresh(item.event)
+                        if await _notify(db, alert_id, bot_token, channel_id, item):
+                            alerts_sent += 1
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+                        logger.exception("sbom_notify_failed", deployment_id=deployment_id)
 
-        job_run.projects_checked = len(missing)
+        await db.refresh(job_run)
+        job_run.projects_checked = len(to_notify)
         job_run.alerts_sent = alerts_sent
         await complete_job_run(db, job_run)
-        logger.info("job_completed", missing=len(missing), alerts_sent=alerts_sent)
+        logger.info("job_completed", missing=len(to_notify), alerts_sent=alerts_sent)
         return {
             "status": "completed",
             "job_run_id": job_run.id,
-            "missing": len(missing),
+            "missing": len(to_notify),
             "alerts_sent": alerts_sent,
         }
     except Exception as e:

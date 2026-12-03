@@ -143,3 +143,26 @@ async def test_redelivery_is_idempotent(client: AsyncClient, db_session: AsyncSe
     assert await _count(db_session) == 1
     await db_session.refresh(event)
     assert event.status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_naive_created_at_is_stored_as_utc(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    payload = _payload(deployment_status={"state": "success", "created_at": "2026-12-01T10:00:00"})
+    assert (await _post(client, payload)).status_code == 202
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.deployed_at == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_rejects_oversized_content_length(client: AsyncClient) -> None:
+    response = await client.post(
+        URL,
+        content=b"{}",
+        headers={
+            "X-GitHub-Event": "deployment_status",
+            "Content-Length": str(webhook_api.MAX_BODY_BYTES + 1),
+        },
+    )
+    assert response.status_code == 413

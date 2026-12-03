@@ -58,3 +58,26 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> list[Missing
         )
     await db.flush()
     return missing
+
+
+async def unnotified_missing(db: AsyncSession, now: datetime) -> list[MissingSbom]:
+    """Missing deploys still waiting for an alert; failed sends are retried on later runs."""
+    result = await db.execute(
+        select(SbomDeployEventDB).where(
+            SbomDeployEventDB.status == "missing",
+            SbomDeployEventDB.notified_at.is_(None),
+            SbomDeployEventDB.deployed_at > now - LOOKBACK,
+        )
+    )
+    items: list[MissingSbom] = []
+    for event in result.scalars().all():
+        projects = await find_projects_for_repo(db, event.repository_id, event.repository_full_name)
+        if projects:
+            items.append(
+                MissingSbom(
+                    event=event,
+                    project_names=[p.name for p in projects],
+                    project_ids=[p.id for p in projects],
+                )
+            )
+    return items

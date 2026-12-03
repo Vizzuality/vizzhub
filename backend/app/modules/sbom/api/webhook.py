@@ -2,7 +2,7 @@
 
 import hmac
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
 
@@ -19,6 +19,8 @@ from app.modules.sbom.services.environments import is_production_environment
 logger = structlog.get_logger()
 
 router = APIRouter()
+
+MAX_BODY_BYTES = 25 * 1024 * 1024
 
 
 def _signature_matches(secret: str, raw_body: bytes, header: str | None) -> bool:
@@ -40,13 +42,16 @@ def _extract_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     if owner_id not in get_settings().sbom_allowed_owner_ids:
         return None
     try:
+        deployed_at = datetime.fromisoformat(deployment_status["created_at"])
+        if deployed_at.tzinfo is None:
+            deployed_at = deployed_at.replace(tzinfo=UTC)
         return {
             "deployment_id": int(deployment["id"]),
             "repository_id": int(repository["id"]),
             "repository_full_name": str(repository["full_name"]),
             "environment": str(environment),
             "commit_sha": str(deployment["sha"]),
-            "deployed_at": datetime.fromisoformat(deployment_status["created_at"]),
+            "deployed_at": deployed_at,
         }
     except (KeyError, TypeError, ValueError):
         return None
@@ -59,6 +64,7 @@ def _extract_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
         200: {"model": WebhookResult, "description": "Ping acknowledged"},
         400: {"description": "Body is not valid JSON"},
         401: {"description": "Missing or invalid webhook signature"},
+        413: {"description": "Body over the size limit"},
         503: {"description": "Webhook secret not configured"},
     },
 )
@@ -68,7 +74,14 @@ async def github_webhook(request: Request, response: Response, db: DBSession) ->
         logger.warning("sbom_rejected", reason="webhook_not_configured", status_code=503)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "webhook_not_configured")
 
+    declared = request.headers.get("content-length", "")
+    if declared.isdecimal() and int(declared) > MAX_BODY_BYTES:
+        logger.warning("sbom_rejected", reason="body_too_large", status_code=413)
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body_too_large")
     raw_body = await request.body()
+    if len(raw_body) > MAX_BODY_BYTES:
+        logger.warning("sbom_rejected", reason="body_too_large", status_code=413)
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "body_too_large")
     if not _signature_matches(secret, raw_body, request.headers.get("x-hub-signature-256")):
         logger.warning("sbom_rejected", reason="bad_signature", status_code=401)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "bad_signature")

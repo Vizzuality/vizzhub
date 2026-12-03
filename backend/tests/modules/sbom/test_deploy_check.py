@@ -192,3 +192,78 @@ async def test_worker_notifies_leadership_when_enabled(
     assert sent == [("C123", f"acme/widget|{SHA[:7]}|{project.name}|{job.COVERAGE_URL}")]
     await db_session.refresh(event)
     assert event.notified_at is not None
+
+
+async def _setup_missing(db: AsyncSession, count: int = 1) -> list[SbomDeployEventDB]:
+    await _project(db)
+    events = [
+        await _event(db, timedelta(hours=1), deployment_id=i + 1, now=datetime.now(UTC))
+        for i in range(count)
+    ]
+    await _enable_alert(db)
+    return events
+
+
+@pytest.mark.asyncio
+async def test_worker_retries_failed_send_next_run(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (event,) = await _setup_missing(db_session)
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+
+    async def boom(*args: Any, **kw: Any) -> dict[str, Any]:
+        raise RuntimeError("slack down")
+
+    with monkeypatch.context() as m:
+        m.setattr(job.SlackService, "send_message", boom)
+        first = await job.check_sbom_coverage({"db": db_session})
+    assert first["alerts_sent"] == 0
+    await db_session.refresh(event)
+    assert event.status == "missing" and event.notified_at is None
+
+    second = await job.check_sbom_coverage({"db": db_session})
+    assert second["alerts_sent"] == 1
+    await db_session.refresh(event)
+    assert event.notified_at is not None
+
+
+@pytest.mark.asyncio
+async def test_worker_one_failure_does_not_block_others(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = await _setup_missing(db_session, count=2)
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+    calls = 0
+
+    async def flaky(bot_token: str, channel_id: str, message: str, **kw: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("slack down")
+        sent.append((channel_id, message))
+        return {"ok": True}
+
+    monkeypatch.setattr(job.SlackService, "send_message", flaky)
+    result = await job.check_sbom_coverage({"db": db_session})
+
+    assert result["alerts_sent"] == 1 and len(sent) == 1
+    for event in events:
+        await db_session.refresh(event)
+    assert sorted(e.notified_at is not None for e in events) == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_worker_does_not_resend_notified(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _setup_missing(db_session)
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+
+    await job.check_sbom_coverage({"db": db_session})
+    second = await job.check_sbom_coverage({"db": db_session})
+
+    assert len(sent) == 1
+    assert second["alerts_sent"] == 0
