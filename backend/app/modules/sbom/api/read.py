@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zipfile
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -180,6 +181,21 @@ async def download_document(
     )
 
 
+def _build_zip(
+    project_code: str | None, documents: Sequence[SbomDocumentDB], fmt: DownloadFormat
+) -> bytes:
+    buffer = io.BytesIO()
+    used: set[str] = set()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for document in documents:
+            name = _filename(project_code, document, fmt)
+            if name in used:
+                name = name.replace(".json", f"-{str(document.id)[:8]}.json")
+            used.add(name)
+            archive.writestr(name, _render(document, fmt))
+    return buffer.getvalue()
+
+
 @router.get(
     "/projects/{project_id}/download",
     response_class=Response,
@@ -209,19 +225,11 @@ async def download_project(
         .scalars()
         .all()
     )
-    buffer = io.BytesIO()
-    used: set[str] = set()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for document in documents:
-            name = _filename(project.code, document, format)
-            if name in used:
-                name = name.replace(".json", f"-{str(document.id)[:8]}.json")
-            used.add(name)
-            try:
-                rendered = await asyncio.to_thread(_render, document, format)
-            except _StorageUnavailableError:
-                raise _bad_gateway() from None
-            archive.writestr(name, rendered)
+    try:
+        # Fetching, converting and deflating every document is CPU and I/O bound.
+        content = await asyncio.to_thread(_build_zip, project.code, documents, format)
+    except _StorageUnavailableError:
+        raise _bad_gateway() from None
     logger.info(
         "sbom_project_downloaded",
         project_id=str(project_id),
@@ -231,7 +239,7 @@ async def download_project(
     )
     zip_name = f"{_safe(project.code or project.name)}-sbom-{_suffix(format)}.zip"
     return Response(
-        content=buffer.getvalue(),
+        content=content,
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
     )
