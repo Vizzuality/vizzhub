@@ -14,6 +14,7 @@ from app.modules.sbom.models import (
     SbomComponentDB,
     SbomDocumentDB,
     SbomDocumentProjectDB,
+    SbomPlatformServiceDB,
     SbomRepositoryDB,
 )
 from mcp_server.data.base import override_mcp_user, override_session
@@ -219,3 +220,29 @@ async def test_sbom_tools_require_sbom_view(db_session, seed_sbom, restricted_us
         for tool, params in args.items():
             with pytest.raises(ToolError, match="Permission denied"):
                 await server.call_tool(tool, params)
+
+
+@pytest.mark.asyncio
+async def test_sbom_get_project_includes_platform_services(db_session, seed_sbom) -> None:
+    db_session.add(
+        SbomPlatformServiceDB(
+            project_id=UUID(seed_sbom["project_id"]),
+            name="PostgreSQL",
+            normalized_name="postgresql",
+            version="16.2",
+            provider="managed",
+        )
+    )
+    await db_session.commit()
+    server = create_mcp_server()
+    async with override_session(db_session):
+        data = _parse(
+            await server.call_tool("sbom_get_project", {"project_id": seed_sbom["project_id"]})
+        )
+        unknown = _parse(await server.call_tool("sbom_get_project", {"project_id": str(uuid4())}))
+        hits = _parse(await server.call_tool("sbom_search", {"package": "postgresql"}))
+    assert [(p["name"], p["version"], p["provider"]) for p in data["platform_services"]] == [
+        ("PostgreSQL", "16.2", "managed")
+    ]
+    assert unknown["platform_services"] == []
+    assert [(h["source"], h["version_known"]) for h in hits["items"]] == [("platform", True)]

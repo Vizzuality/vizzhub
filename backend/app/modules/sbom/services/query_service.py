@@ -12,6 +12,7 @@ from app.modules.sbom.models import (
     SbomComponentDB,
     SbomDocumentDB,
     SbomDocumentProjectDB,
+    SbomPlatformServiceDB,
 )
 from app.modules.sbom.schemas import (
     ComponentOut,
@@ -26,7 +27,7 @@ from app.modules.sbom.services.environments import (
     classify_environment,
     environment_kind_clause,
 )
-from app.modules.sbom.services.versions import matches, parse_query
+from app.modules.sbom.services.versions import PackageQuery, matches, parse_query
 
 MAX_PAGE_SIZE = 200
 MIN_PREFIX_LENGTH = 2
@@ -100,12 +101,8 @@ async def search_packages(
     )
 
     hits: list[SearchHit] = []
-    total = 0
     for component, document, project, is_current in (await db.execute(stmt)).all():
         if not matches(component.version, parsed):
-            continue
-        total += 1
-        if len(hits) >= limit:
             continue
         hits.append(
             SearchHit(
@@ -116,6 +113,7 @@ async def search_packages(
                 environment_kind=_kind_of(document),
                 package=component.name,
                 version=component.version,
+                version_known=component.version is not None,
                 type=component.type,
                 purl=component.purl,
                 commit_sha=document.commit_sha,
@@ -125,7 +123,51 @@ async def search_packages(
                 is_current=is_current,
             )
         )
-    return SearchResult(items=hits, total=total, truncated=total > len(hits))
+    hits.extend(await _platform_hits(db, parsed, name, prefix, include_history))
+    hits.sort(key=lambda h: (h.project_name, h.component, -h.received_at.timestamp()))
+    total = len(hits)
+    items = hits[:limit]
+    return SearchResult(items=items, total=total, truncated=total > len(items))
+
+
+async def _platform_hits(
+    db: AsyncSession, parsed: PackageQuery, name: str, prefix: bool, include_history: bool
+) -> list[SearchHit]:
+    stmt = select(SbomPlatformServiceDB, ProjectDB).join(
+        ProjectDB, ProjectDB.id == SbomPlatformServiceDB.project_id
+    )
+    if prefix:
+        stmt = stmt.where(
+            SbomPlatformServiceDB.normalized_name.startswith(
+                _escape_like(name.rstrip("*")), autoescape=False, escape="\\"
+            )
+        )
+    else:
+        stmt = stmt.where(SbomPlatformServiceDB.normalized_name == name)
+    if not include_history:
+        stmt = stmt.where(sbom_project_scope())
+    return [
+        SearchHit(
+            source="platform",
+            project_id=project.id,
+            project_name=project.name,
+            component="platform",
+            environment="production",
+            environment_kind="production",
+            package=service.name,
+            version=service.version,
+            version_known=service.version is not None,
+            type="platform",
+            purl=None,
+            commit_sha="",
+            image=service.provider or "",
+            digest="",
+            received_at=service.updated_at,
+            is_current=True,
+        )
+        for service, project in (await db.execute(stmt)).all()
+        if service.version is None or matches(service.version, parsed)
+    ]
 
 
 def _summary(document: SbomDocumentDB, is_current: bool) -> DocumentSummary:
@@ -165,11 +207,7 @@ async def get_project_current(db: AsyncSession, project_id: UUID) -> list[Docume
 async def get_project_history(
     db: AsyncSession, project_id: UUID, limit: int = 50
 ) -> list[DocumentSummary]:
-    stmt = (
-        _project_documents(project_id)
-        .order_by(_kind_order(), SbomDocumentDB.received_at.desc())
-        .limit(limit)
-    )
+    stmt = _project_documents(project_id).order_by(SbomDocumentDB.received_at.desc()).limit(limit)
     return [_summary(doc, cur) for doc, cur in (await db.execute(stmt)).all()]
 
 

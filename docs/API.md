@@ -1216,7 +1216,7 @@ is still `ok`.
 
 ### Read endpoints
 
-All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:export` (`manager`).
+All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:export` and platform service writes require `sbom:manage` (both `manager`).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -1227,6 +1227,12 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
 | GET | `/sbom/documents/{document_id}/download[?format=cyclonedx\|spdx]` | One document as JSON (CycloneDX as received, or converted to SPDX 2.3). `404` / `502` (stored file unavailable). |
 | GET | `/sbom/projects/{project_id}/download[?format=cyclonedx\|spdx]` | ZIP of the project's current production documents (staging excluded; download a staging document individually). `404` / `502`. |
+| GET | `/sbom/projects/{project_id}/platform` | Manually declared platform services (managed databases, queues) of a project: `id`, `name`, `version`, `provider`, `notes`. `404` unknown project. |
+| POST | `/sbom/projects/{project_id}/platform` | `sbom:manage`. Body `name` (required), `version`, `provider`, `notes`. `201`; `404` unknown project; `409` if the same name and provider already exist for the project. |
+| PATCH | `/sbom/platform/{service_id}` | `sbom:manage`. Partial update. `404` / `409`. |
+| DELETE | `/sbom/platform/{service_id}` | `sbom:manage`. `204`; `404`. |
+
+Platform services are also returned by `/sbom/search` (same scope rules as image hits): hits have `source: "platform"`, `component: "platform"` and `version_known`. A service with no version matches every version constraint and has `version_known: false`.
 
 ---
 

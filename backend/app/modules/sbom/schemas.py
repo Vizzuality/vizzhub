@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.modules.sbom.services.environments import EnvironmentKind
 
@@ -20,6 +20,8 @@ class WebhookResult(BaseModel):
 
 
 class SearchHit(BaseModel):
+    source: Literal["image", "platform"] = "image"
+    version_known: bool = True
     project_id: UUID
     project_name: str
     component: str
@@ -86,3 +88,63 @@ class CoverageRow(BaseModel):
     staging_status: Literal["ok", "missing", "never"] | None
     staging_last_deploy_at: datetime | None
     staging_last_sbom_at: datetime | None
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+class PlatformServiceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    version: str | None = Field(default=None, max_length=100)
+    provider: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+    @field_validator("version", "provider", "notes")
+    @classmethod
+    def _blank(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class PlatformServiceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    version: str | None = Field(default=None, max_length=100)
+    provider: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("name must not be null")
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+    @field_validator("version", "provider", "notes")
+    @classmethod
+    def _blank(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class PlatformServiceOut(BaseModel):
+    id: UUID
+    project_id: UUID
+    name: str
+    version: str | None
+    provider: str | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime

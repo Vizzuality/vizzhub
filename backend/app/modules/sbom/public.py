@@ -8,11 +8,13 @@ from app.modules.sbom.schemas import (
     CoverageRow,
     DocumentSummary,
     Page,
+    PlatformServiceOut,
     SearchHit,
     SearchResult,
 )
 from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.coverage_service import get_coverage
+from app.modules.sbom.services.platform_service import get_project_platform
 from app.modules.sbom.services.query_service import (
     get_project_current,
     get_project_history,
@@ -26,12 +28,14 @@ __all__ = [
     "CoverageRow",
     "DocumentSummary",
     "Page",
+    "PlatformServiceOut",
     "SearchHit",
     "SearchResult",
     "cyclonedx_to_spdx",
     "get_coverage",
     "get_project_current",
     "get_project_history",
+    "get_project_platform",
     "list_components",
     "sbom_project_scope",
     "search_packages",

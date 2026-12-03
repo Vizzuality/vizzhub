@@ -122,6 +122,7 @@ NOT_GRANTED: tuple[str, ...] = (
     "sbom_deploy_events",
     "sbom_document_projects",
     "sbom_documents",
+    "sbom_platform_services",
     "sbom_repositories",
     # Financial and commercial
     "accrual_cells",

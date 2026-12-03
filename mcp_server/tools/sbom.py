@@ -17,7 +17,9 @@ from mcp_server.tools._shared import to_json
 
 
 def _empty_project(project_id: str) -> str:
-    return to_json({"project_id": project_id, "url": None, "documents": []})
+    return to_json(
+        {"project_id": project_id, "url": None, "documents": [], "platform_services": []}
+    )
 
 
 @mcp_requires(Action.SBOM_VIEW)
@@ -26,16 +28,19 @@ async def sbom_search(
 ) -> str:
     """Find which projects ship a software package, optionally in a version range.
 
-    Answers "which projects run package X?" and "who is affected by a
-    vulnerable version?". Returns JSON `{items, total, truncated}`. Each item
-    has project_id, project_name, component, environment, package, version,
-    environment_kind (production or staging), type, purl, commit_sha, image, digest, received_at, is_current and the
-    project SBOM page `url`. If `truncated` is true the list is INCOMPLETE:
-    `total` is the real match count, so narrow the query. A bad query returns
-    `{error}` with the reason; fix the query and retry.
+    Answers "which projects run package X?" and "who is affected by a vulnerable
+    version?". Returns JSON `{items, total, truncated}`. Each item has project_id,
+    project_name, component, environment, environment_kind (production or staging),
+    package, version, type, purl, commit_sha, image, digest, received_at, is_current,
+    `source` ("image" or "platform") and the project SBOM page `url`. Platform items are
+    manually declared services (databases, queues) with component "platform"; if
+    `version_known` is false their version is unknown and they match any version
+    constraint, so verify them by hand. If `truncated` is true the list is INCOMPLETE:
+    `total` is the real match count, so narrow the query. A bad query returns `{error}`
+    with the reason; fix the query and retry.
 
-    The default search covers the current production SBOMs of LIVE projects
-    only, production environments only by default (staging is hidden). Finished projects (their delivery SBOM) appear only with
+    The default search covers the current SBOMs of LIVE projects, production
+    environments only. Finished projects (their delivery SBOM) appear only with
     include_history=true, which also searches superseded SBOMs, or through
     sbom_get_project for a known project.
 
@@ -46,7 +51,7 @@ async def sbom_search(
             `pkg:npm/lodash@4.17.21` (qualifiers ignored), or a prefix `log4j*`
             (at least 2 characters before the `*`). Names are case-insensitive.
         include_history: Include superseded SBOMs (is_current=false).
-        include_staging: Also include staging environments (default false: production only).
+        include_staging: Also include staging environments (default false).
     """
     async with get_read_session() as session:
         result = await sbom_data.search(
@@ -64,15 +69,16 @@ async def sbom_get_project(
 ) -> str:
     """Get a project's current SBOMs with their package lists.
 
-    Returns JSON `{project_id, url, documents}`. Each document is one
-    deployed component (e.g. api, frontend) with environment, image, digest,
-    commit_sha, ref, generator, received_at, component_count, counts_by_type,
-    licenses, is_current and `components` = `{items, total, page, page_size}`
-    (items: name, version, type, purl, licenses). "Current" means the live
-    SBOM per component and environment; production documents are listed first, then
-    staging (see environment_kind). An unknown or
-    invalid project_id returns an empty `documents` list. If `components.total`
-    exceeds page_size, request further pages; the list is otherwise incomplete.
+    Returns JSON `{project_id, url, documents, platform_services}`. Each document is
+    one deployed component (e.g. api, frontend) with environment, environment_kind,
+    image, digest, commit_sha, ref, generator, received_at, component_count,
+    counts_by_type, licenses, is_current and `components` = `{items, total, page,
+    page_size}` (items: name, version, type, purl, licenses). "Current" means the
+    live SBOM per component and environment; production documents come first, then
+    staging. `platform_services` lists manually declared services (id, name, version,
+    provider, notes) that no SBOM covers. An unknown or invalid project_id returns
+    empty lists. If `components.total` exceeds page_size, request further pages; the
+    list is otherwise incomplete.
 
     Args:
         project_id: Project UUID (from tracker_get_projects).

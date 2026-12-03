@@ -572,16 +572,30 @@ async def test_project_current_orders_production_first(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     project = await _project(db_session)
-    await _document(db_session, project, component="a", environment="staging")
-    await _document(db_session, project, component="z", environment="production-eu")
-    await _document(db_session, project, component="m", environment="production")
+    await _document(db_session, project, component="a", environment="staging", received_at=NOW)
+    await _document(
+        db_session,
+        project,
+        component="z",
+        environment="production-eu",
+        received_at=NOW - timedelta(days=2),
+    )
+    await _document(
+        db_session,
+        project,
+        component="m",
+        environment="production",
+        received_at=NOW - timedelta(days=1),
+    )
 
     rows = (await client.get(f"/api/sbom/projects/{project.id}")).json()
     history = (await client.get(f"/api/sbom/projects/{project.id}/history")).json()
 
     expected = [("production", "m"), ("production", "z"), ("staging", "a")]
     assert [(r["environment_kind"], r["component"]) for r in rows] == expected
-    assert [r["environment_kind"] for r in history] == ["production", "production", "staging"]
+    assert [r["component"] for r in history] == ["a", "m", "z"]
+    limited = (await client.get(f"/api/sbom/projects/{project.id}/history?limit=1")).json()
+    assert [r["component"] for r in limited] == ["a"]
 
 
 @pytest.mark.asyncio

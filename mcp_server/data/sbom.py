@@ -10,6 +10,7 @@ from app.modules.sbom.public import (
     DocumentSummary,
     get_project_current,
     get_project_history,
+    get_project_platform,
     list_components,
     search_packages,
 )
@@ -49,14 +50,20 @@ async def get_project(
     page: int,
     page_size: int,
 ) -> dict:
-    """Current documents of a project, each with one page of its components."""
+    """Current documents (each with one page of components) and manual platform services."""
     documents = []
     for summary in await get_project_current(session, project_id):
         components = await list_components(
             session, summary.id, search=component, page=page, page_size=page_size
         )
         documents.append({**_document(summary), "components": components.model_dump(mode="json")})
-    return {"project_id": str(project_id), "url": project_url(project_id), "documents": documents}
+    platform = await get_project_platform(session, project_id)
+    return {
+        "project_id": str(project_id),
+        "url": project_url(project_id),
+        "documents": documents,
+        "platform_services": [p.model_dump(mode="json") for p in platform],
+    }
 
 
 async def get_history(session: AsyncSession, project_id: UUID, limit: int) -> dict:

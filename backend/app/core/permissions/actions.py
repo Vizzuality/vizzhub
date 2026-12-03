@@ -36,6 +36,7 @@ class Action:
 
     SBOM_VIEW = "sbom:view"
     SBOM_EXPORT = "sbom:export"
+    SBOM_MANAGE = "sbom:manage"
 
     CAPACITY_VIEW = "capacity:view"
     CAPACITY_MANAGE = "capacity:manage"
