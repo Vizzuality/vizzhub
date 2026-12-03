@@ -15,6 +15,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         Action.CAPACITY_MANAGE,
         Action.ACCRUAL_VIEW,
         Action.PORTFOLIO_VIEW,
+        Action.SBOM_VIEW,
     },
     "manager": {
         Action.PROJECTS_VIEW,
@@ -29,6 +30,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         Action.ACCRUAL_VIEW,
         Action.ACCRUAL_MANAGE,
         Action.PORTFOLIO_VIEW,
+        Action.SBOM_VIEW,
+        Action.SBOM_EXPORT,
     },
     "playbook_editor": {
         Action.PLAYBOOK_EDIT,

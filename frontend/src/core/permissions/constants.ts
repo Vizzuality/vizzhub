@@ -29,6 +29,9 @@ export const Action = {
   DEVSTACK_VIEW: 'devstack:view',
   DEVSTACK_MANAGE: 'devstack:manage',
 
+  SBOM_VIEW: 'sbom:view',
+  SBOM_EXPORT: 'sbom:export',
+
   CAPACITY_VIEW: 'capacity:view',
   CAPACITY_MANAGE: 'capacity:manage',
 

@@ -43,6 +43,7 @@ from app.modules.iso_docs.router import router as iso_docs_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.playbook.router import router as playbook_router
 from app.modules.portfolio.router import router as portfolio_router
+from app.modules.sbom.router import router as sbom_router
 from app.modules.scorecard.router import router as scorecard_router
 from app.modules.tracker.router import router as tracker_router
 
@@ -290,6 +291,7 @@ app.include_router(iso_docs_router, prefix="/api/iso-docs", tags=["iso-docs"])
 app.include_router(events_router, prefix="/api/events", tags=["events"])
 app.include_router(portfolio_router, prefix="/api/portfolio", tags=["portfolio"])
 app.include_router(devstack_router, prefix="/api/devstack", tags=["devstack"])
+app.include_router(sbom_router, prefix="/api/sbom", tags=["sbom"])
 app.include_router(commands_router.router, prefix="/api")
 
 # MCP sub-app (disabled by default; enable via MCP_ENABLED=true + MCP_BASE_URL)

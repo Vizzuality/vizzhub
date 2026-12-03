@@ -117,6 +117,12 @@ NOT_GRANTED: tuple[str, ...] = (
     "jobs",
     # Collector cache: raw per-PR data, the indicators live in metrics
     "github_pr_cache",
+    # SBOM inventory: map of what runs in production
+    "sbom_components",
+    "sbom_deploy_events",
+    "sbom_document_projects",
+    "sbom_documents",
+    "sbom_repositories",
     # Financial and commercial
     "accrual_cells",
     "accrual_excel_rows",

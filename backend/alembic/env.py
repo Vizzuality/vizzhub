@@ -17,6 +17,7 @@ from app.core.models.program import ProgramDB  # noqa: F401
 from app.core.models.rate import RateDB  # noqa: F401
 from app.modules.scorecard.models.metrics import MetricsDB
 from app.core.models.project import ProjectDB
+from app.modules.sbom import models as _sbom_models  # noqa: F401
 from app.modules.iso.models import AccessSnapshotDB, AccessReviewDB, AccessReviewActionDB  # noqa: F401
 from app.modules.iso_docs.models import IsoDocNodeDB, IsoDocVersionDB, IsoDocMetadataDB  # noqa: F401
 from app.modules.tracker.models import (  # noqa: F401

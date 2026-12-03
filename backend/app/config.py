@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # Override via env (DEVSTACK_TECH_RADAR_REPO) if it ever moves.
     devstack_tech_radar_repo: str = "Vizzuality/vizzuality-engineering-handbook"
 
+    # SBOM inventory: GitHub owner ids allowed to upload, webhook HMAC secret,
+    # and the audience the GitHub OIDC token must carry.
+    sbom_allowed_owner_ids: list[int] = []
+    sbom_github_webhook_secret: str = ""
+    sbom_oidc_audience: str = "vizzhub"
+
     # Google Workspace Admin SDK (ISO module)
     google_workspace_client_id: str = ""
     google_workspace_client_secret: str = ""
