@@ -12,11 +12,18 @@ from app.modules.sbom.models import (
     SbomDocumentDB,
     SbomDocumentProjectDB,
 )
-from app.modules.sbom.schemas import ComponentOut, DocumentSummary, Page, SearchHit
+from app.modules.sbom.schemas import (
+    ComponentOut,
+    DocumentSummary,
+    Page,
+    SearchHit,
+    SearchResult,
+)
 from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.versions import matches, parse_query
 
 MAX_PAGE_SIZE = 200
+MIN_PREFIX_LENGTH = 2
 
 
 def _escape_like(value: str) -> str:
@@ -25,8 +32,13 @@ def _escape_like(value: str) -> str:
 
 async def search_packages(
     db: AsyncSession, query: str, include_history: bool = False, limit: int = 200
-) -> list[SearchHit]:
-    """Raises ValueError on a malformed query."""
+) -> SearchResult:
+    """Find packages by name and optional version constraint.
+
+    `items` holds at most `limit` hits; `total` is the exact number of matches
+    after the version filter and `truncated` is true when `total` exceeds `limit`.
+    Raises ValueError on a malformed query or a prefix shorter than 2 characters.
+    """
     parsed = parse_query(query)
     name = parsed.normalized_name
     prefix = parsed.op is None and name.endswith("*")
@@ -37,6 +49,8 @@ async def search_packages(
         .join(ProjectDB, ProjectDB.id == SbomDocumentProjectDB.project_id)
     )
     if prefix:
+        if len(name.rstrip("*")) < MIN_PREFIX_LENGTH:
+            raise ValueError("Prefix search needs at least 2 characters before '*'")
         stmt = stmt.where(
             SbomComponentDB.normalized_name.startswith(
                 _escape_like(name.rstrip("*")), autoescape=False, escape="\\"
@@ -51,8 +65,12 @@ async def search_packages(
     )
 
     hits: list[SearchHit] = []
+    total = 0
     for component, document, project, is_current in (await db.execute(stmt)).all():
         if not matches(component.version, parsed):
+            continue
+        total += 1
+        if len(hits) >= limit:
             continue
         hits.append(
             SearchHit(
@@ -71,9 +89,7 @@ async def search_packages(
                 is_current=is_current,
             )
         )
-        if len(hits) >= limit:
-            break
-    return hits
+    return SearchResult(items=hits, total=total, truncated=total > len(hits))
 
 
 def _summary(document: SbomDocumentDB, is_current: bool) -> DocumentSummary:

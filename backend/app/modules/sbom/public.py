@@ -3,7 +3,14 @@
 Other modules should import from here, never from SBOM internals.
 """
 
-from app.modules.sbom.schemas import ComponentOut, CoverageRow, DocumentSummary, Page, SearchHit
+from app.modules.sbom.schemas import (
+    ComponentOut,
+    CoverageRow,
+    DocumentSummary,
+    Page,
+    SearchHit,
+    SearchResult,
+)
 from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.coverage_service import get_coverage
 from app.modules.sbom.services.query_service import (
@@ -20,6 +27,7 @@ __all__ = [
     "DocumentSummary",
     "Page",
     "SearchHit",
+    "SearchResult",
     "cyclonedx_to_spdx",
     "get_coverage",
     "get_project_current",

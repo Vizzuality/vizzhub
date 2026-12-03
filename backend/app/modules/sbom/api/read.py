@@ -23,7 +23,7 @@ from app.modules.sbom.schemas import (
     CoverageRow,
     DocumentSummary,
     Page,
-    SearchHit,
+    SearchResult,
 )
 from app.modules.sbom.services import coverage_service, query_service, storage
 from app.modules.sbom.services.spdx import cyclonedx_to_spdx
@@ -38,6 +38,11 @@ DownloadFormat = Literal["cyclonedx", "spdx"]
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _ERR_403 = {"description": "Missing permission"}
+_ERR_502 = {"description": "Stored SBOM unavailable"}
+
+
+def _bad_gateway() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Stored SBOM unavailable")
 
 
 def _safe(part: str) -> str:
@@ -58,8 +63,16 @@ def _filename(project_code: str | None, document: SbomDocumentDB, fmt: DownloadF
     return f"{'-'.join(parts)}.{_suffix(fmt)}.json"
 
 
+class _StorageUnavailableError(Exception):
+    pass
+
+
 def _render(document: SbomDocumentDB, fmt: DownloadFormat) -> bytes:
-    raw = gzip.decompress(storage.get_sbom(document.storage_key))
+    try:
+        raw = gzip.decompress(storage.get_sbom(document.storage_key))
+    except Exception as exc:
+        logger.error("sbom_storage_unavailable", document_id=str(document.id), error=str(exc))
+        raise _StorageUnavailableError from None
     if fmt == "cyclonedx":
         return raw
     bom: dict[str, Any] = json.loads(raw)
@@ -77,9 +90,10 @@ async def search(
     _user: ViewUser,
     q: Annotated[str, Query(min_length=1, max_length=200)],
     include_history: bool = False,
-) -> list[SearchHit]:
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> SearchResult:
     try:
-        return await query_service.search_packages(db, q, include_history)
+        return await query_service.search_packages(db, q, include_history, limit)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
 
@@ -106,7 +120,10 @@ async def project_history(
     return await query_service.get_project_history(db, project_id, limit)
 
 
-@router.get("/documents/{document_id}/components", responses={403: _ERR_403})
+@router.get(
+    "/documents/{document_id}/components",
+    responses={403: _ERR_403, 404: {"description": "Document not found"}},
+)
 async def document_components(
     document_id: UUID,
     db: DBSession,
@@ -117,6 +134,8 @@ async def document_components(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=query_service.MAX_PAGE_SIZE)] = 50,
 ) -> Page[ComponentOut]:
+    if await db.get(SbomDocumentDB, document_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return await query_service.list_components(
         db, document_id, search, type, license, page, page_size
     )
@@ -125,7 +144,7 @@ async def document_components(
 @router.get(
     "/documents/{document_id}/download",
     response_class=Response,
-    responses={403: _ERR_403, 404: {"description": "Document not found"}},
+    responses={403: _ERR_403, 404: {"description": "Document not found"}, 502: _ERR_502},
 )
 async def download_document(
     document_id: UUID,
@@ -145,11 +164,15 @@ async def download_document(
             .limit(1)
         )
     ).scalar_one_or_none()
+    try:
+        content = await asyncio.to_thread(_render, document, format)
+    except _StorageUnavailableError:
+        raise _bad_gateway() from None
     logger.info(
         "sbom_downloaded", document_id=str(document_id), format=format, user_id=user.user_id
     )
     return Response(
-        content=await asyncio.to_thread(_render, document, format),
+        content=content,
         media_type="application/json",
         headers={
             "Content-Disposition": f'attachment; filename="{_filename(code, document, format)}"'
@@ -160,7 +183,7 @@ async def download_document(
 @router.get(
     "/projects/{project_id}/download",
     response_class=Response,
-    responses={403: _ERR_403, 404: {"description": "Project not found"}},
+    responses={403: _ERR_403, 404: {"description": "Project not found"}, 502: _ERR_502},
 )
 async def download_project(
     project_id: UUID,
@@ -194,7 +217,10 @@ async def download_project(
             if name in used:
                 name = name.replace(".json", f"-{str(document.id)[:8]}.json")
             used.add(name)
-            rendered = await asyncio.to_thread(_render, document, format)
+            try:
+                rendered = await asyncio.to_thread(_render, document, format)
+            except _StorageUnavailableError:
+                raise _bad_gateway() from None
             archive.writestr(name, rendered)
     logger.info(
         "sbom_project_downloaded",

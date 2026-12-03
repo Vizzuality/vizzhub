@@ -33,6 +33,12 @@ class SearchHit(BaseModel):
     is_current: bool
 
 
+class SearchResult(BaseModel):
+    items: list[SearchHit]
+    total: int
+    truncated: bool
+
+
 class DocumentSummary(BaseModel):
     id: UUID
     component: str

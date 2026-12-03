@@ -134,7 +134,7 @@ async def test_search_current_only_by_default(
     await _document(db_session, project, [("requests", "2.31.0")], current=False)
     await _document(db_session, project, [("requests", "2.32.0")], component="web")
 
-    hits = (await client.get("/api/sbom/search", params={"q": "requests"})).json()
+    hits = (await client.get("/api/sbom/search", params={"q": "requests"})).json()["items"]
 
     assert [(h["version"], h["is_current"], h["component"]) for h in hits] == [
         ("2.32.0", True, "web")
@@ -150,7 +150,7 @@ async def test_search_include_history(client: AsyncClient, db_session: AsyncSess
 
     hits = (
         await client.get("/api/sbom/search", params={"q": "requests", "include_history": "true"})
-    ).json()
+    ).json()["items"]
 
     assert sorted((h["version"], h["is_current"]) for h in hits) == [
         ("2.31.0", False),
@@ -164,10 +164,10 @@ async def test_search_version_range(client: AsyncClient, db_session: AsyncSessio
     await _document(db_session, project, [("openssl", "3.0.11-1")], component="a")
     await _document(db_session, project, [("openssl", "3.2.0")], component="b")
 
-    hits = (await client.get("/api/sbom/search", params={"q": "openssl<3.1"})).json()
+    hits = (await client.get("/api/sbom/search", params={"q": "openssl<3.1"})).json()["items"]
     assert [h["version"] for h in hits] == ["3.0.11-1"]
 
-    hits = (await client.get("/api/sbom/search", params={"q": "openssl>=3.1"})).json()
+    hits = (await client.get("/api/sbom/search", params={"q": "openssl>=3.1"})).json()["items"]
     assert [h["version"] for h in hits] == ["3.2.0"]
 
 
@@ -176,7 +176,7 @@ async def test_search_prefix_and_bad_query(client: AsyncClient, db_session: Asyn
     project = await _project(db_session)
     await _document(db_session, project, [("libssl3", "1"), ("libc6", "2"), ("zlib", "1")])
 
-    hits = (await client.get("/api/sbom/search", params={"q": "lib*"})).json()
+    hits = (await client.get("/api/sbom/search", params={"q": "lib*"})).json()["items"]
     assert sorted(h["package"] for h in hits) == ["libc6", "libssl3"]
 
     assert (await client.get("/api/sbom/search", params={"q": "<<"})).status_code == 400
@@ -188,7 +188,7 @@ async def test_search_case_and_spacing(client: AsyncClient, db_session: AsyncSes
     await _document(db_session, project, [("Flask_Login", "0.6.3")])
 
     for q in ("flask-login", "FLASK_LOGIN", "flask.login", "  flask-login  >= 0.6 "):
-        hits = (await client.get("/api/sbom/search", params={"q": q})).json()
+        hits = (await client.get("/api/sbom/search", params={"q": q})).json()["items"]
         assert [h["package"] for h in hits] == ["Flask_Login"], q
 
 
@@ -201,12 +201,12 @@ async def test_search_excludes_non_live_from_current(
     await _document(db_session, live, [("requests", "1")])
     await _document(db_session, finished, [("requests", "1")])
 
-    hits = (await client.get("/api/sbom/search", params={"q": "requests"})).json()
+    hits = (await client.get("/api/sbom/search", params={"q": "requests"})).json()["items"]
     assert [h["project_id"] for h in hits] == [str(live.id)]
 
     hits = (
         await client.get("/api/sbom/search", params={"q": "requests", "include_history": "true"})
-    ).json()
+    ).json()["items"]
     assert len(hits) == 2
 
 
@@ -402,3 +402,53 @@ async def test_project_zip_contains_each_current_document(
             ]
         )
         assert json.loads(archive.read(names[0]))["spdxVersion"] == "SPDX-2.3"
+
+
+@pytest.mark.asyncio
+async def test_search_reports_truncation(client: AsyncClient, db_session: AsyncSession) -> None:
+    project = await _project(db_session)
+    for i in range(5):
+        await _document(db_session, project, [("requests", f"2.{i}")], component=f"c{i}")
+
+    body = (await client.get("/api/sbom/search", params={"q": "requests", "limit": 3})).json()
+    assert (len(body["items"]), body["total"], body["truncated"]) == (3, 5, True)
+
+    body = (await client.get("/api/sbom/search", params={"q": "requests<2.2", "limit": 1})).json()
+    assert (len(body["items"]), body["total"], body["truncated"]) == (1, 2, True)
+
+    body = (await client.get("/api/sbom/search", params={"q": "requests"})).json()
+    assert (len(body["items"]), body["total"], body["truncated"]) == (5, 5, False)
+
+    assert (await client.get("/api/sbom/search", params={"q": "r", "limit": 0})).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_short_prefix(client: AsyncClient) -> None:
+    for q in ("*", "a*"):
+        assert (await client.get("/api/sbom/search", params={"q": q})).status_code == 400
+    assert (await client.get("/api/sbom/search", params={"q": "ab*"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_components_unknown_document_404(client: AsyncClient) -> None:
+    response = await client.get(f"/api/sbom/documents/{uuid4()}/components")
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_download_storage_unavailable_returns_502(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await _project(db_session)
+    document = await _document(db_session, project, [("a", "1")])
+
+    def boom(key: str) -> bytes:
+        raise OSError("NoSuchKey")
+
+    monkeypatch.setattr(storage, "get_sbom", boom)
+
+    single = await client.get(f"/api/sbom/documents/{document.id}/download")
+    zipped = await client.get(f"/api/sbom/projects/{project.id}/download")
+
+    assert single.status_code == 502
+    assert zipped.status_code == 502
