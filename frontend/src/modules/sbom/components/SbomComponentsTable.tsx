@@ -1,41 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { useUrlState } from '@/shared/hooks/useUrlState';
+import { useDebouncedField } from '../hooks/useDebouncedField';
 import { useSbomComponents } from '../hooks/useSbom';
 import { componentsUrlSchema } from './componentsUrlSchema';
 
-const DEBOUNCE_MS = 300;
 const PAGE_SIZE = 50;
 
 interface Props {
   readonly documentId: string;
-}
-
-function useDebouncedField(
-  value: string,
-  commit: (next: string) => void,
-): [string, (next: string) => void] {
-  const [local, setLocal] = useState(value);
-  const commitRef = useRef(commit);
-  commitRef.current = commit;
-  const pendingEdit = useRef(false);
-
-  // Follow back/forward URL changes unless the change came from this field.
-  useEffect(() => {
-    if (!pendingEdit.current) setLocal(value);
-    pendingEdit.current = false;
-  }, [value]);
-
-  useEffect(() => {
-    if (local === value) return undefined;
-    const timer = setTimeout(() => {
-      pendingEdit.current = true;
-      commitRef.current(local);
-    }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [local, value]);
-  return [local, setLocal];
 }
 
 export function SbomComponentsTable({ documentId }: Props): JSX.Element {

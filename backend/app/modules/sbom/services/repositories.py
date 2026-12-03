@@ -35,14 +35,18 @@ async def _projects_for_names(db: AsyncSession, names: set[str]) -> list[Project
     return list(result.scalars().all())
 
 
+def _claimed_names(full_name: str, repo: SbomRepositoryDB | None) -> set[str]:
+    names = {full_name.lower()}
+    if repo is not None and repo.previous_full_name:
+        names.add(repo.previous_full_name.lower())
+    return names
+
+
 async def find_projects_for_repo(
     db: AsyncSession, repository_id: int, full_name: str
 ) -> list[ProjectDB]:
-    names = {full_name.lower()}
     repo = await db.get(SbomRepositoryDB, repository_id)
-    if repo is not None and repo.previous_full_name:
-        names.add(repo.previous_full_name.lower())
-    return await _projects_for_names(db, names)
+    return await _projects_for_names(db, _claimed_names(full_name, repo))
 
 
 async def resolve_repository(
@@ -96,10 +100,7 @@ async def resolve_repository(
     repo.last_seen_at = func.now()
     await db.flush()
 
-    names = {full_name.lower()}
-    if repo.previous_full_name:
-        names.add(repo.previous_full_name.lower())
-    projects = await _projects_for_names(db, names)
+    projects = await _projects_for_names(db, _claimed_names(full_name, repo))
     return ResolvedRepository(
         repository_id=repository_id, projects=projects, renamed_from=renamed_from
     )

@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { useUrlState } from '@/shared/hooks/useUrlState';
+import { formatDate, shortSha } from '../components/sbomFormat';
+import { useDebouncedField } from '../hooks/useDebouncedField';
 import { MIN_SEARCH_LENGTH, useSbomSearch } from '../hooks/useSbom';
 import type { SearchHit } from '../types/sbom';
-
-const DEBOUNCE_MS = 300;
-const SHORT_SHA_LENGTH = 7;
 
 const urlSchema = {
   q: { defaultValue: '' },
@@ -23,10 +21,6 @@ function errorDetail(error: unknown): string {
     if (typeof detail === 'string') return detail;
   }
   return 'Search failed';
-}
-
-function formatDate(iso: string): string {
-  return iso.slice(0, 10);
 }
 
 function hitKey(hit: SearchHit): string {
@@ -70,7 +64,7 @@ function HitRow({ hit }: Readonly<{ hit: SearchHit }>): JSX.Element {
         )}
       </td>
       <td className="px-3 py-2 font-mono tabular-nums">
-        {isPlatform ? '-' : hit.commit_sha.slice(0, SHORT_SHA_LENGTH)}
+        {isPlatform ? '-' : shortSha(hit.commit_sha)}
       </td>
       <td className="px-3 py-2 font-mono tabular-nums">{formatDate(hit.received_at)}</td>
     </tr>
@@ -79,24 +73,7 @@ function HitRow({ hit }: Readonly<{ hit: SearchHit }>): JSX.Element {
 
 export default function SbomSearch(): JSX.Element {
   const { state, setState } = useUrlState(urlSchema);
-  const [input, setInput] = useState(state.q);
-
-  const pendingEdit = useRef(false);
-
-  // Back/forward changes the URL; follow it unless the user is mid-edit.
-  useEffect(() => {
-    if (!pendingEdit.current) setInput(state.q);
-    pendingEdit.current = false;
-  }, [state.q]);
-
-  useEffect(() => {
-    if (input === state.q) return undefined;
-    const timer = setTimeout(() => {
-      pendingEdit.current = true;
-      setState({ q: input });
-    }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [input, state.q, setState]);
+  const [input, setInput] = useDebouncedField(state.q, (q) => setState({ q }));
 
   const { data, error, isError } = useSbomSearch(state.q, state.history, state.staging);
   const tooShort = state.q.trim().length < MIN_SEARCH_LENGTH;

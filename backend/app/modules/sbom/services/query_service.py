@@ -4,7 +4,7 @@ import re
 from uuid import UUID
 
 import structlog
-from sqlalchemy import Case, Select, case, func, or_, select
+from sqlalchemy import Case, ColumnElement, Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB
@@ -59,6 +59,12 @@ def _escape_like(value: str) -> str:
     return re.sub(r"([\\%_])", r"\\\1", value)
 
 
+def _name_filter(column: ColumnElement[str], name: str, prefix: bool) -> ColumnElement[bool]:
+    if prefix:
+        return column.startswith(_escape_like(name.rstrip("*")), autoescape=False, escape="\\")
+    return column == name
+
+
 async def search_packages(
     db: AsyncSession,
     query: str,
@@ -82,16 +88,9 @@ async def search_packages(
         .join(SbomDocumentProjectDB, SbomDocumentProjectDB.document_id == SbomDocumentDB.id)
         .join(ProjectDB, ProjectDB.id == SbomDocumentProjectDB.project_id)
     )
-    if prefix:
-        if len(name.rstrip("*")) < MIN_PREFIX_LENGTH:
-            raise ValueError("Prefix search needs at least 2 characters before '*'")
-        stmt = stmt.where(
-            SbomComponentDB.normalized_name.startswith(
-                _escape_like(name.rstrip("*")), autoescape=False, escape="\\"
-            )
-        )
-    else:
-        stmt = stmt.where(SbomComponentDB.normalized_name == name)
+    if prefix and len(name.rstrip("*")) < MIN_PREFIX_LENGTH:
+        raise ValueError("Prefix search needs at least 2 characters before '*'")
+    stmt = stmt.where(_name_filter(SbomComponentDB.normalized_name, name, prefix))
     kinds: list[EnvironmentKind] = ["production", "staging"] if include_staging else ["production"]
     stmt = stmt.where(or_(*(environment_kind_clause(SbomDocumentDB.environment, k) for k in kinds)))
     if not include_history:
@@ -136,14 +135,7 @@ async def _platform_hits(
     stmt = select(SbomPlatformServiceDB, ProjectDB).join(
         ProjectDB, ProjectDB.id == SbomPlatformServiceDB.project_id
     )
-    if prefix:
-        stmt = stmt.where(
-            SbomPlatformServiceDB.normalized_name.startswith(
-                _escape_like(name.rstrip("*")), autoescape=False, escape="\\"
-            )
-        )
-    else:
-        stmt = stmt.where(SbomPlatformServiceDB.normalized_name == name)
+    stmt = stmt.where(_name_filter(SbomPlatformServiceDB.normalized_name, name, prefix))
     if not include_history:
         stmt = stmt.where(sbom_project_scope())
     return [
