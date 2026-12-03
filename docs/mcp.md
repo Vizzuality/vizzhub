@@ -486,8 +486,9 @@ Find which projects ship a package, optionally within a version range. Gated `sb
 |------|------|----------|-------------|
 | `package` | string | yes | Name with optional constraint (`openssl`, `openssl < 3.0.15`, `lodash@4.17.21`, purl `pkg:npm/lodash@4.17.21`, prefix `log4j*`) |
 | `include_history` | bool | no | Also search superseded SBOMs (default false) |
+| `include_staging` | bool | no | Also search staging environments (default false: production only) |
 
-**Returns:** JSON `{items, total, truncated}`; each item has project, component, environment, `environment_kind`, package, version, purl, commit, image, digest, `received_at`, `is_current` and the project SBOM `url`. `truncated: true` means the list is incomplete. A bad query returns `{error}`. Default search covers live projects' production environments only (`include_staging=true` adds staging); finished projects' delivery SBOMs appear only with `include_history=true` or via `sbom_get_project`.
+**Returns:** JSON `{items, total, truncated}`; each item has project, component, environment, `environment_kind`, package, version, purl, commit, image, digest, `received_at`, `is_current`, `source` (`image` or `platform`), `version_known` and the project SBOM `url`. Platform hits are manually declared services (databases, queues) with component `platform`; one whose version is unknown has `version_known: false` and is always returned for its name, whatever the version constraint, so verify it by hand. `truncated: true` means the list is incomplete. A bad query returns `{error}`. Default search covers live projects' production environments only (`include_staging=true` adds staging); finished projects' delivery SBOMs appear only with `include_history=true` or via `sbom_get_project`.
 
 ### `sbom_get_project`
 
@@ -495,7 +496,7 @@ A project's current SBOMs with a page of packages per document. Gated `sbom:view
 
 **Parameters:** `project_id` (UUID), `component` (name substring, optional), `page` (default 1), `page_size` (default 100, max 200).
 
-**Returns:** JSON `{project_id, url, documents}`; each document has image, digest, commit, generator, counts and `components` `{items, total, page, page_size}`. Unknown or invalid `project_id` gives an empty `documents` list.
+**Returns:** JSON `{project_id, url, documents}`; each document has image, digest, commit, generator, counts and `components` `{items, total, page, page_size}`. `platform_services` lists manually declared services (id, name, version, provider, notes) that no SBOM covers. Unknown or invalid `project_id` gives empty lists.
 
 ### `sbom_get_history`
 

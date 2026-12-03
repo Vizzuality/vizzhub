@@ -1184,7 +1184,7 @@ X-Sbom-Component: <lowercase component, e.g. api>
 
 No user session: the only credential is the workflow's OIDC token. Repository, owner, commit,
 ref, environment and run come from the verified token, never from headers. The owner must be in
-`SBOM_ALLOWED_OWNER_IDS`, the environment must be `production` or `production-<suffix>`, and the
+`SBOM_ALLOWED_OWNER_IDS`, the environment must be `production`, `staging` or `<kind>-<suffix>` (case-sensitive, suffix `[a-z0-9][a-z0-9-]*`), and the
 repository must belong to a live project. Rate limited to 30 requests/minute.
 
 **Response:** `201 Created` (`200 OK` for a duplicate upload of the same deploy)
@@ -1193,7 +1193,7 @@ repository must belong to a live project. Rate limited to 30 requests/minute.
 ```
 
 Errors: `400` invalid headers/gzip/JSON/CycloneDX, `401` missing or invalid token, `403` owner not
-allowed or non-production environment, `404` repository has no live project, `409` repository name
+allowed or unsupported environment (reason `unsupported_environment`), `404` repository has no live project, `409` repository name
 pinned to another repository id, `413` size or component count over the limit, `503` GitHub signing
 keys unavailable.
 
@@ -1205,14 +1205,16 @@ X-Hub-Signature-256: sha256=<hmac of the body with SBOM_GITHUB_WEBHOOK_SECRET>
 X-GitHub-Event: deployment_status
 ```
 
-Org-level webhook (created by OpenTofu). Records successful production deploys of allowed owners so
-the `check_sbom_coverage` job (every 15 minutes) can flag deploys without an SBOM. Returns `202`
+Org-level webhook (created by OpenTofu). Records successful production and staging deploys of allowed owners
+(other environments are ignored) so the `check_sbom_coverage` job (every 15 minutes) can flag deploys
+without an SBOM. Missing-SBOM Slack alerts are sent for production deploys only. Returns `202`
 with `{"result": "recorded" | "ignored"}`, or `200` `{"result": "pong"}` for `ping`. Errors: `400`
 invalid JSON, `401` bad signature, `413` body too large, `503` secret not configured.
 
 The coverage check is per deploy commit and environment, not per component: a deploy counts as
-covered once any SBOM for that commit arrives, so a multi-image deploy where only one image uploads
-is still `ok`.
+covered once any image or source SBOM for that commit and environment arrives, so a multi-image deploy
+where only one image uploads is still `ok`. The generated platform-services document does not count: a
+deploy that uploaded only that document stays `missing`.
 
 ### Read endpoints
 
@@ -1221,7 +1223,7 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sbom/search?q=<package>[&include_history=false&include_staging=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. Production environments only unless `include_staging=true` (independent of `include_history`); hits carry `environment_kind`. `400` on an invalid query. |
-| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`). |
+| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`) for production, plus `staging_status`, `staging_last_deploy_at` and `staging_last_sbom_at` (null when the project has no staging deploys or SBOMs). Platform-services documents are not counted as SBOMs. |
 | GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment, production first, then staging (`environment_kind`). |
 | GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200). |
 | GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
@@ -1232,7 +1234,7 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | PATCH | `/sbom/platform/{service_id}` | `sbom:manage`. Partial update. `404` / `409`. |
 | DELETE | `/sbom/platform/{service_id}` | `sbom:manage`. `204`; `404`. |
 
-Platform services are also returned by `/sbom/search` (same scope rules as image hits): hits have `source: "platform"`, `component: "platform"` and `version_known`. A service with no version matches every version constraint and has `version_known: false`.
+Platform services are also returned by `/sbom/search` (same scope rules as image hits): hits have `source: "platform"` (image hits have `source: "image"`), `component: "platform"` and `version_known`. A service with no version matches every version constraint and has `version_known: false`.
 
 ---
 

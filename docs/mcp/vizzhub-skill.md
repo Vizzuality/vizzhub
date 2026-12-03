@@ -217,15 +217,16 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 | `sbom_get_project` | A project's current SBOMs with package lists | `project_id`, `component`, `page`, `page_size` (default 100, max 200) |
 | `sbom_get_history` | A project's SBOM history, newest first | `project_id`, `limit` (default 20, max 200) |
 
-**Returns:** `sbom_search` → `{items, total, truncated}`; each item has project_id, project_name, component, environment, environment_kind, package, version, type, purl, commit_sha, image, digest, received_at, is_current, url. `sbom_get_project` → `{project_id, url, documents}`; each document (one deployed component) has environment, environment_kind, image, digest, commit_sha, ref, generator, received_at, component_count, counts_by_type, licenses, is_current and `components` = `{items, total, page, page_size}` (name, version, type, purl, licenses). `sbom_get_history` → same documents without `components`.
+**Returns:** `sbom_search` → `{items, total, truncated}`; each item has project_id, project_name, component, environment, environment_kind, package, version, type, purl, commit_sha, image, digest, received_at, is_current, source (`image` or `platform`), version_known, url. `sbom_get_project` → `{project_id, url, documents, platform_services}`; each document (one deployed component) has environment, environment_kind, image, digest, commit_sha, ref, generator, received_at, component_count, counts_by_type, licenses, is_current and `components` = `{items, total, page, page_size}` (name, version, type, purl, licenses); `platform_services` = manually declared services (id, name, version, provider, notes) that no SBOM covers. `sbom_get_history` → same documents without `components`.
 
 **Conventions:**
 - Requires `sbom:view` permission
 - `sbom_search` covers the current production SBOMs of live projects only (staging only with `include_staging=true`). Finished projects (their delivery SBOM) appear only with `include_history=true` (which also covers superseded SBOMs) or via `sbom_get_project`
 - `sbom_search` syntax: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21`, or a prefix `log4j*`
 - `package` syntax matches the UI: `openssl`, `openssl < 3.0.15`, `lodash >= 4.17.0`, or a prefix `log4j*` (at least 2 characters before the `*`). A malformed query returns `{error}` with the reason
+- Platform hits (`source: "platform"`, managed databases and queues) are declared by hand, not scanned. When `version_known` is false the version is unknown and the hit is returned for ANY version constraint: for "who is affected by X < v" list these separately and tell the user to check them manually
 - If `truncated` is true the hit list is incomplete (`total` is the real count); narrow the query before drawing conclusions
-- Unknown or invalid `project_id` returns an empty `documents` list, not an error
+- Unknown or invalid `project_id` returns empty `documents` and `platform_services` lists, not an error
 - Project SBOM URL: `https://hub.vizzuality.com/projects/{project_id}/sbom`
 
 ### Playbook (3 tools)
