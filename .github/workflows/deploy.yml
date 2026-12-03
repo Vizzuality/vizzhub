@@ -223,6 +223,7 @@ jobs:
           JIRA=$(aws secretsmanager get-secret-value --secret-id /hub/prod/jira-oauth --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           GRAFANA=$(aws secretsmanager get-secret-value --secret-id /hub/prod/grafana-cloud --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           MCP=$(aws secretsmanager get-secret-value --secret-id /hub/prod/mcp-oauth --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
+          SBOM=$(aws secretsmanager get-secret-value --secret-id /hub/prod/sbom-webhook --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           cat > .env.alloy << EOF
           GRAFANA_API_TOKEN=$(echo $GRAFANA | jq -r '.api_token')
           GRAFANA_PROMETHEUS_USERNAME=$(echo $GRAFANA | jq -r '.prometheus_username')
@@ -257,6 +258,8 @@ jobs:
           MCP_BASE_URL=https://DOMAIN_PLACEHOLDER/mcp
           MCP_OAUTH_CLIENT_ID=$(echo $MCP | jq -r '.client_id')
           MCP_OAUTH_CLIENT_SECRET=$(echo $MCP | jq -r '.client_secret')
+          SBOM_ALLOWED_OWNER_IDS=[305994]
+          SBOM_GITHUB_WEBHOOK_SECRET=$(echo $SBOM | jq -r '.secret')
           LOG_FORMAT=json
           LOG_LEVEL=INFO
           APP_ENV=production
