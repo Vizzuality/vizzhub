@@ -8,6 +8,7 @@ from app.core.models.project import ProjectDB, ProjectStatus
 from app.modules.sbom.models.repository import SbomRepositoryDB
 from app.modules.sbom.services.repositories import (
     RepositoryMismatchError,
+    find_projects_for_repo,
     resolve_repository,
 )
 
@@ -91,3 +92,24 @@ async def test_resolve_repository_insert_is_conflict_safe(
         .where(SbomRepositoryDB.repository_id == 1006)
     )
     assert count.scalar_one() == 1
+
+
+@pytest.mark.asyncio
+async def test_find_projects_matches_previous_name_after_rename(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    project = await _project(db_session, "SBR5", "acme/before")
+    await resolve_repository(db_session, 1005, "acme/before")
+    await resolve_repository(db_session, 1005, "acme/after")
+    found = await find_projects_for_repo(db_session, 1005, "acme/after")
+    assert [p.id for p in found] == [project.id]
+
+
+@pytest.mark.asyncio
+async def test_find_projects_unknown_id_matches_current_name_only(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    current = await _project(db_session, "SBR6", "acme/known-now")
+    await _project(db_session, "SBR7", "acme/known-before")
+    found = await find_projects_for_repo(db_session, 424242, "acme/known-now")
+    assert [p.id for p in found] == [current.id]

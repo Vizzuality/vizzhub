@@ -9,3 +9,7 @@ class IngestResult(BaseModel):
     document_id: UUID
     duplicate: bool
     project_ids: list[UUID]
+
+
+class WebhookResult(BaseModel):
+    result: str

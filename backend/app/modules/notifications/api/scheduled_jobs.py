@@ -64,6 +64,13 @@ SCHEDULED_JOBS = {
             "and pings the configured issuer in the configured channel 1 day before."
         ),
     },
+    "check_sbom_coverage": {
+        "name": "check_sbom_coverage",
+        "schedule": "Every 15 minutes",
+        "description": "Flags production deploys without an SBOM and alerts the leadership channel",
+        "channel_setting_key": "leadership_channel_id",
+        "channel_label": "Leadership Channel",
+    },
     "collect_iso_snapshot": {
         "name": "collect_iso_snapshot",
         "schedule": "Monthly on 1st at 6:00 AM UTC",
