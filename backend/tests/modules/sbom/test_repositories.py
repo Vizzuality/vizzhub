@@ -40,6 +40,19 @@ async def test_same_name_other_id_raises(db_session: AsyncSession, default_progr
 
 
 @pytest.mark.asyncio
+async def test_new_repo_reusing_renamed_name_is_rejected(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session, "SBR8", "acme/reused")
+    await resolve_repository(db_session, 1008, "acme/reused")
+    await resolve_repository(db_session, 1008, "acme/successor")
+
+    with pytest.raises(RepositoryMismatchError):
+        await resolve_repository(db_session, 2008, "Acme/Reused")
+    assert await db_session.get(SbomRepositoryDB, 2008) is None
+
+
+@pytest.mark.asyncio
 async def test_rename_matches_old_github_repo_and_records_previous(
     db_session: AsyncSession, default_program: str
 ) -> None:
