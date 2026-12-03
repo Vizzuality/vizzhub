@@ -1,10 +1,15 @@
 import re
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 from app.modules.sbom.services.cyclonedx import normalize_name
 
 _QUERY = re.compile(r"\s*([^<>=\s]+)\s*(?:(<=|>=|==|<|>|=)\s*(\S+))?\s*")
 _TOKENS = re.compile(r"\d+|[A-Za-z]+")
+_NAME_AT_VERSION = re.compile(r"\s*(@?[^@<>=\s]+)@([^@<>=\s]+)\s*")
+_PURL = re.compile(r"\s*pkg:([A-Za-z0-9.+-]+)/([^?#\s]+?)(?:@([^@?#\s]+))?(?:[?#]\S*)?\s*")
+# Ecosystems whose component name carries the purl namespace (`@scope/pkg`, Go module paths).
+_NAMESPACED_TYPES = {"npm", "golang"}
 
 
 @dataclass
@@ -14,7 +19,32 @@ class PackageQuery:
     version: str | None
 
 
+def _parse_purl(match: re.Match[str]) -> PackageQuery:
+    purl_type, path, version = match.groups()
+    segments = [unquote(s) for s in path.strip("/").split("/") if s]
+    if not segments:
+        raise ValueError("Invalid purl: missing name")
+    if purl_type.lower() in _NAMESPACED_TYPES:
+        name = "/".join(segments)
+    else:
+        name = segments[-1]
+    version = unquote(version) if version else None
+    return PackageQuery(normalize_name(name), "=" if version else None, version)
+
+
 def parse_query(q: str) -> PackageQuery:
+    """Parse `name`, `name <op> version`, `name@version` or a purl into a query.
+
+    `name@version` and a purl with a version mean `=`. Purl qualifiers and
+    subpath are ignored; a leading `@` (npm scope) belongs to the name.
+    """
+    purl = _PURL.fullmatch(q)
+    if purl is not None:
+        return _parse_purl(purl)
+    at_version = _NAME_AT_VERSION.fullmatch(q)
+    if at_version is not None:
+        name, version = at_version.groups()
+        return PackageQuery(normalize_name(name), "=", version)
     match = _QUERY.fullmatch(q) if q.strip() else None
     if match is None:
         raise ValueError(f"Invalid package query: {q!r}")

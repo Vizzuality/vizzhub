@@ -50,3 +50,32 @@ def test_matches() -> None:
 def test_matches_none_version() -> None:
     assert matches(None, parse_query("openssl")) is True
     assert matches(None, parse_query("openssl < 3.0.15")) is False
+
+
+def test_parse_query_name_at_version() -> None:
+    assert parse_query("lodash@4.17.21") == PackageQuery("lodash", "=", "4.17.21")
+    assert parse_query(" Flask_Login@1.0 ") == PackageQuery("flask-login", "=", "1.0")
+    assert parse_query("@angular/core@17.0.1") == PackageQuery("@angular/core", "=", "17.0.1")
+    assert parse_query("@angular/core") == PackageQuery("@angular/core", None, None)
+
+
+def test_parse_query_purl() -> None:
+    assert parse_query("pkg:npm/lodash@4.17.21") == PackageQuery("lodash", "=", "4.17.21")
+    assert parse_query("pkg:pypi/Flask_Login") == PackageQuery("flask-login", None, None)
+    assert parse_query("pkg:npm/%40angular/core@17.0.1") == PackageQuery(
+        "@angular/core", "=", "17.0.1"
+    )
+    assert parse_query("pkg:deb/debian/openssl@3.0.11-1~deb12u2?arch=amd64&distro=12") == (
+        PackageQuery("openssl", "=", "3.0.11-1~deb12u2")
+    )
+    assert parse_query("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1#sub/path") == (
+        PackageQuery("log4j-core", "=", "2.14.1")
+    )
+    assert parse_query("pkg:golang/github.com/foo/bar@v1.2.3") == PackageQuery(
+        "github-com/foo/bar", "=", "v1.2.3"
+    )
+
+
+def test_name_at_version_matches_exactly() -> None:
+    assert matches("4.17.21", parse_query("lodash@4.17.21")) is True
+    assert matches("4.17.20", parse_query("pkg:npm/lodash@4.17.21")) is False

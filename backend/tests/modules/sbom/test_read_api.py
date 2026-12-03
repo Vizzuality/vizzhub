@@ -172,6 +172,22 @@ async def test_search_version_range(client: AsyncClient, db_session: AsyncSessio
 
 
 @pytest.mark.asyncio
+async def test_search_name_at_version_and_purl(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session)
+    await _document(db_session, project, [("lodash", "4.17.21")], component="a")
+    await _document(db_session, project, [("lodash", "4.17.20")], component="b")
+
+    for q in ("lodash@4.17.21", "pkg:npm/lodash@4.17.21", "pkg:npm/lodash@4.17.21?x=1"):
+        hits = (await client.get("/api/sbom/search", params={"q": q})).json()["items"]
+        assert [(h["package"], h["version"]) for h in hits] == [("lodash", "4.17.21")], q
+
+    hits = (await client.get("/api/sbom/search", params={"q": "pkg:npm/lodash"})).json()["items"]
+    assert sorted(h["version"] for h in hits) == ["4.17.20", "4.17.21"]
+
+
+@pytest.mark.asyncio
 async def test_search_prefix_and_bad_query(client: AsyncClient, db_session: AsyncSession) -> None:
     project = await _project(db_session)
     await _document(db_session, project, [("libssl3", "1"), ("libc6", "2"), ("zlib", "1")])

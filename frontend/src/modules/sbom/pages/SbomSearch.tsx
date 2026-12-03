@@ -89,7 +89,7 @@ export default function SbomSearch(): JSX.Element {
         <Input
           type="search"
           aria-label="Search packages"
-          placeholder="Package name or purl, e.g. lodash or lodash@4.17.21"
+          placeholder="e.g. openssl < 3.0.15, lodash@4.17.21, pkg:npm/lodash@4.17.21"
           className="max-w-md"
           value={input}
           onChange={(e) => setInput(e.target.value)}
