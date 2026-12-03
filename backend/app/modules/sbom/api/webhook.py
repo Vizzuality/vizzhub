@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.core.api.deps import DBSession
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.schemas import WebhookResult
-from app.modules.sbom.services.environments import is_production_environment
+from app.modules.sbom.services.environments import classify_environment
 
 logger = structlog.get_logger()
 
@@ -52,7 +52,7 @@ def _extract_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     environment = deployment.get("environment") or deployment_status.get("environment")
     if deployment_status.get("state") != "success":
         return None
-    if not is_production_environment(environment):
+    if classify_environment(environment) is None:
         return None
     if owner_id not in get_settings().sbom_allowed_owner_ids:
         return None

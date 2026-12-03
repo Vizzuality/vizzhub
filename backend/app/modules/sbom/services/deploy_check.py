@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.models.document import SbomDocumentDB
+from app.modules.sbom.services.environments import environment_kind_clause
 from app.modules.sbom.services.repositories import find_projects_for_repo
 
 GRACE = timedelta(minutes=30)
@@ -98,10 +99,11 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckR
 
 
 async def unnotified_missing(db: AsyncSession, now: datetime) -> list[MissingSbom]:
-    """Missing deploys still waiting for an alert; failed sends are retried on later runs."""
+    """Production missing deploys still waiting for an alert; failed sends are retried on later runs."""
     result = await db.execute(
         select(SbomDeployEventDB).where(
             SbomDeployEventDB.status == "missing",
+            environment_kind_clause(SbomDeployEventDB.environment, "production"),
             SbomDeployEventDB.notified_at.is_(None),
             SbomDeployEventDB.deployed_at > now - LOOKBACK,
         )

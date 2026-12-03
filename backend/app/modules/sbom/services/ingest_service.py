@@ -21,7 +21,7 @@ from app.modules.sbom.models import (
 )
 from app.modules.sbom.services import storage
 from app.modules.sbom.services.cyclonedx import InvalidSbomError, ParsedBom, parse_cyclonedx
-from app.modules.sbom.services.environments import is_production_environment
+from app.modules.sbom.services.environments import classify_environment
 from app.modules.sbom.services.oidc import OidcClaims
 from app.modules.sbom.services.repositories import RepositoryMismatchError, resolve_repository
 
@@ -76,8 +76,8 @@ class IngestOutcome:
 
 def check_environment(claims: OidcClaims) -> str:
     environment = claims.environment
-    if environment is None or not is_production_environment(environment):
-        raise IngestRejectedError(403, "non_production_environment")
+    if environment is None or classify_environment(environment) is None:
+        raise IngestRejectedError(403, "unsupported_environment")
     if len(environment) > _ENVIRONMENT_MAX:
         raise IngestRejectedError(400, "invalid_environment")
     if len(claims.sha) > _SHA_MAX or len(claims.ref) > _REF_MAX:

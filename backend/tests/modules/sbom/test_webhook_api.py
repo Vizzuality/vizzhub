@@ -102,11 +102,21 @@ async def test_records_successful_production_deploy(
 
 
 @pytest.mark.asyncio
+async def test_webhook_records_staging_deploy(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    payload = _payload(deployment={"id": 779, "environment": "staging", "sha": "a" * 40})
+    assert (await _post(client, payload)).status_code == 202
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.environment == "staging"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("environment", "state"),
-    [("staging", "success"), ("production", "failure"), ("prod", "success")],
+    [("preview", "success"), ("production", "failure"), ("prod", "success")],
 )
-async def test_ignores_staging_and_failed_states(
+async def test_ignores_unsupported_and_failed_states(
     client: AsyncClient, db_session: AsyncSession, environment: str, state: str
 ) -> None:
     payload = _payload(

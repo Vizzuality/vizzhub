@@ -1,10 +1,30 @@
 import re
+from typing import Literal
 
-_PRODUCTION_SUFFIXED = re.compile(r"production-[a-z0-9][a-z0-9-]*")
+from sqlalchemy import ColumnElement, or_
+
+EnvironmentKind = Literal["production", "staging"]
+
+ENVIRONMENT_KINDS: tuple[EnvironmentKind, ...] = ("production", "staging")
+_SUFFIXED = {kind: re.compile(rf"{kind}-[a-z0-9][a-z0-9-]*") for kind in ENVIRONMENT_KINDS}
+
+
+def classify_environment(name: str | None) -> EnvironmentKind | None:
+    """Case-sensitive match of `<kind>` or `<kind>-<suffix>`; None for anything else."""
+    if name is None:
+        return None
+    for kind in ENVIRONMENT_KINDS:
+        if name == kind or _SUFFIXED[kind].fullmatch(name):
+            return kind
+    return None
 
 
 def is_production_environment(name: str | None) -> bool:
-    """Case-sensitive match of `production` or `production-<suffix>`."""
-    if name is None:
-        return False
-    return name == "production" or _PRODUCTION_SUFFIXED.fullmatch(name) is not None
+    return classify_environment(name) == "production"
+
+
+def environment_kind_clause(
+    column: ColumnElement[str], kind: EnvironmentKind
+) -> ColumnElement[bool]:
+    """SQL twin of `classify_environment`; the suffix shape is enforced at ingest."""
+    return or_(column == kind, column.like(f"{kind}-%"))

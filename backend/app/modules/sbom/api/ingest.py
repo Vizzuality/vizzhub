@@ -45,7 +45,7 @@ async def _verify(request: Request) -> OidcClaims:
         200: {"model": IngestResult, "description": "Duplicate upload of a known deploy"},
         400: {"description": "Invalid headers, gzip, JSON or CycloneDX document"},
         401: {"description": "Missing or invalid GitHub OIDC token"},
-        403: {"description": "Owner not allowed or non-production environment"},
+        403: {"description": "Owner not allowed or unsupported environment"},
         404: {"description": "Repository has no live project"},
         409: {"description": "Repository name pinned to another repository id"},
         413: {"description": "Body, decompressed body or component count over the limit"},

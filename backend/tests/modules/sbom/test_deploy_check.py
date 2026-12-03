@@ -38,13 +38,17 @@ async def _project(
 
 
 async def _event(
-    db: AsyncSession, deployed_ago: timedelta, deployment_id: int = 1, now: datetime = NOW
+    db: AsyncSession,
+    deployed_ago: timedelta,
+    deployment_id: int = 1,
+    now: datetime = NOW,
+    environment: str = "production",
 ) -> SbomDeployEventDB:
     event = SbomDeployEventDB(
         deployment_id=deployment_id,
         repository_id=REPO_ID,
         repository_full_name=REPO,
-        environment="production",
+        environment=environment,
         commit_sha=SHA,
         deployed_at=now - deployed_ago,
     )
@@ -162,6 +166,27 @@ async def test_ignored_when_no_live_project(db_session: AsyncSession, default_pr
     event = await _event(db_session, timedelta(hours=1))
     assert (await check_pending_deploys(db_session, NOW)).missing == []
     assert event.status == "ignored"
+
+
+@pytest.mark.asyncio
+async def test_staging_missing_is_not_notified(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _project(db_session)
+    event = await _event(
+        db_session, timedelta(hours=1), now=datetime.now(UTC), environment="staging"
+    )
+    await _enable_alert(db_session)
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+
+    result = await job.check_sbom_coverage({"db": db_session})
+
+    assert result["alerts_sent"] == 0
+    assert sent == []
+    await db_session.refresh(event)
+    assert event.status == "missing"
+    assert event.notified_at is None
 
 
 async def _enable_alert(db: AsyncSession) -> AlertDefinitionDB:

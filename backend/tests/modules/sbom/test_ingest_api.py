@@ -291,6 +291,31 @@ async def test_new_deploy_replaces_current_per_component_and_environment(
 
 
 @pytest.mark.asyncio
+async def test_ingest_accepts_staging(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    await _project(db_session, "SBI8")
+    env.claims = _claims(environment="staging-eu")
+    response = await _post(client)
+
+    assert response.status_code == 201, response.text
+    doc = await db_session.get(SbomDocumentDB, UUID(response.json()["document_id"]))
+    assert doc is not None and doc.environment == "staging-eu"
+
+
+@pytest.mark.asyncio
+async def test_staging_does_not_replace_production_current(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    project = await _project(db_session, "SBI9")
+    prod = UUID((await _post(client)).json()["document_id"])
+    env.claims = _claims(environment="staging", sha="d" * 40)
+    staging = UUID((await _post(client, **{"X-Sbom-Digest": DIGEST_B})).json()["document_id"])
+
+    assert await _links(db_session, project.id) == {prod: True, staging: True}
+
+
+@pytest.mark.asyncio
 async def test_ingest_keeps_finished_project_current(
     client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
 ) -> None:
@@ -324,9 +349,11 @@ async def test_ingest_rejects_repo_without_live_project(
     assert env.reasons() == ["unknown_repository"]
 
 
-@pytest.mark.parametrize("environment", ["staging", "Production", None, "prod"])
+@pytest.mark.parametrize(
+    "environment", ["Staging", "Production", None, "prod", "preview", "staging-"]
+)
 @pytest.mark.asyncio
-async def test_ingest_rejects_non_production_environment(
+async def test_ingest_rejects_unsupported_environment(
     client: AsyncClient,
     db_session: AsyncSession,
     default_program: str,
@@ -338,9 +365,9 @@ async def test_ingest_rejects_non_production_environment(
     response = await _post(client)
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "non_production_environment"
+    assert response.json()["detail"] == "unsupported_environment"
     assert await _count(db_session, SbomDocumentDB) == 0
-    assert env.reasons() == ["non_production_environment"]
+    assert env.reasons() == ["unsupported_environment"]
 
 
 @pytest.mark.parametrize(

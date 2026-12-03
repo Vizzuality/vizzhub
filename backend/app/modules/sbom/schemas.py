@@ -79,3 +79,6 @@ class CoverageRow(BaseModel):
     last_deploy_at: datetime | None
     last_sbom_at: datetime | None
     status: Literal["ok", "missing", "never"]
+    staging_status: Literal["ok", "missing", "never"] | None
+    staging_last_deploy_at: datetime | None
+    staging_last_sbom_at: datetime | None

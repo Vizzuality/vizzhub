@@ -72,13 +72,14 @@ async def _document(
     component: str = "api",
     received_at: datetime = NOW,
     repo: SbomRepositoryDB | None = None,
+    environment: str = "production",
 ) -> SbomDocumentDB:
     repo = repo or await _repo(db, f"acme/doc{_next()}")
     n = _next()
     document = SbomDocumentDB(
         repository_id=repo.repository_id,
         component=component,
-        environment="production",
+        environment=environment,
         image="ghcr.io/acme/img",
         digest=f"sha256:{n:064d}",
         commit_sha=f"{n:040x}",
@@ -313,6 +314,68 @@ async def test_coverage_statuses(client: AsyncClient, db_session: AsyncSession) 
     assert rows["d-nodeploy"]["last_deploy_at"] is None
     assert "e-finished" not in rows and "g-nolink" not in rows
     assert never.id == UUID(rows["c-never"]["project_id"])
+
+
+@pytest.mark.asyncio
+async def test_coverage_reports_staging_separately(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    prod_only = await _project(db_session, name="s-prod-only")
+    both = await _project(db_session, name="s-both")
+    staging_missing = await _project(db_session, name="s-staging-missing")
+    staging_only = await _project(db_session, name="s-staging-only")
+    repos = {}
+    for project in (prod_only, both, staging_missing, staging_only):
+        repos[project.name] = await _repo(db_session, project.github_repo or "")
+    await _document(db_session, prod_only, [("a", "1")], repo=repos["s-prod-only"])
+    await _document(db_session, both, [("a", "1")], repo=repos["s-both"])
+    await _document(
+        db_session,
+        both,
+        [("a", "1")],
+        repo=repos["s-both"],
+        environment="staging-eu",
+        received_at=NOW - timedelta(days=2),
+    )
+    await _document(
+        db_session,
+        staging_only,
+        [("a", "1")],
+        repo=repos["s-staging-only"],
+        environment="staging",
+    )
+    for name, environment, status in (
+        ("s-staging-missing", "staging", "missing"),
+        ("s-both", "staging-eu", "ok"),
+    ):
+        repo = repos[name]
+        db_session.add(
+            SbomDeployEventDB(
+                deployment_id=_next(),
+                repository_id=repo.repository_id,
+                repository_full_name=repo.full_name,
+                environment=environment,
+                commit_sha="e" * 40,
+                deployed_at=NOW - timedelta(hours=3),
+                status=status,
+            )
+        )
+    await db_session.flush()
+
+    rows = {r["project_name"]: r for r in (await client.get("/api/sbom/coverage")).json()}
+
+    assert rows["s-prod-only"]["staging_status"] is None
+    assert rows["s-prod-only"]["status"] == "ok"
+    assert rows["s-both"]["status"] == "ok"
+    assert rows["s-both"]["staging_status"] == "ok"
+    assert rows["s-both"]["staging_last_deploy_at"] is not None
+    assert rows["s-both"]["staging_last_sbom_at"] is not None
+    assert rows["s-both"]["last_deploy_at"] is None
+    assert rows["s-staging-missing"]["staging_status"] == "missing"
+    assert rows["s-staging-missing"]["status"] == "never"
+    assert rows["s-staging-only"]["staging_status"] == "ok"
+    assert rows["s-staging-only"]["status"] == "never"
+    assert rows["s-staging-only"]["last_sbom_at"] is None
 
 
 @pytest.mark.asyncio
