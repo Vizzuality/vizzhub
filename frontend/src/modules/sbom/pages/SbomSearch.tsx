@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { Input } from '@/shared/components/ui/input';
@@ -28,6 +28,17 @@ function formatDate(iso: string): string {
   return iso.slice(0, 10);
 }
 
+function hitKey(hit: SearchHit): string {
+  return [
+    hit.project_id,
+    hit.component,
+    hit.environment,
+    hit.commit_sha,
+    hit.purl ?? hit.package,
+    hit.version,
+  ].join('-');
+}
+
 function HitRow({ hit }: Readonly<{ hit: SearchHit }>): JSX.Element {
   return (
     <tr className="border-b last:border-0">
@@ -52,9 +63,20 @@ export default function SbomSearch(): JSX.Element {
   const { state, setState } = useUrlState(urlSchema);
   const [input, setInput] = useState(state.q);
 
+  const pendingEdit = useRef(false);
+
+  // Back/forward changes the URL; follow it unless the user is mid-edit.
+  useEffect(() => {
+    if (!pendingEdit.current) setInput(state.q);
+    pendingEdit.current = false;
+  }, [state.q]);
+
   useEffect(() => {
     if (input === state.q) return undefined;
-    const timer = setTimeout(() => setState({ q: input }), DEBOUNCE_MS);
+    const timer = setTimeout(() => {
+      pendingEdit.current = true;
+      setState({ q: input });
+    }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [input, state.q, setState]);
 
@@ -116,7 +138,7 @@ export default function SbomSearch(): JSX.Element {
               </thead>
               <tbody>
                 {data.items.map((hit) => (
-                  <HitRow key={`${hit.project_id}-${hit.component}-${hit.environment}-${hit.commit_sha}-${hit.purl ?? hit.package}-${hit.version}`} hit={hit} />
+                  <HitRow key={hitKey(hit)} hit={hit} />
                 ))}
                 {data.items.length === 0 && (
                   <tr>

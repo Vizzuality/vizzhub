@@ -47,6 +47,7 @@ import Playbook from './modules/playbook/pages/Playbook';
 import Events from './modules/events/pages/Events';
 import EventsDashboard from './modules/events/pages/EventsDashboard';
 import EventDetail from './modules/events/pages/EventDetail';
+import ProjectSbom from './modules/sbom/pages/ProjectSbom';
 import SbomPage from './modules/sbom/pages/SbomPage';
 import SbomSearch from './modules/sbom/pages/SbomSearch';
 import SbomCoverage from './modules/sbom/pages/SbomCoverage';
@@ -180,6 +181,9 @@ function AppRoutes(): JSX.Element {
             <Route element={<PermissionRoute require={Action.PORTFOLIO_VIEW} />}>
               <Route path="portfolio" element={<ProjectPortfolio />} />
             </Route>
+            <Route element={<PermissionRoute require={Action.SBOM_VIEW} />}>
+              <Route path="sbom" element={<ProjectSbom />} />
+            </Route>
             <Route element={<PermissionRoute require={Action.TRACKER_MANAGE} />}>
               <Route path="closure" element={<ProjectClosureDocument />} />
             </Route>
@@ -265,6 +269,9 @@ function AppRoutes(): JSX.Element {
             </Route>
             <Route element={<PermissionRoute require={Action.PORTFOLIO_VIEW} />}>
               <Route path="portfolio" element={<ProjectPortfolio />} />
+            </Route>
+            <Route element={<PermissionRoute require={Action.SBOM_VIEW} />}>
+              <Route path="sbom" element={<ProjectSbom />} />
             </Route>
             <Route element={<PermissionRoute require={Action.TRACKER_MANAGE} />}>
               <Route path="closure" element={<ProjectClosureDocument />} />
