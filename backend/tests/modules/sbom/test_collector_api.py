@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -22,7 +22,7 @@ from app.modules.sbom.models import (
     SbomDocumentProjectDB,
     SbomRepositoryDB,
 )
-from app.modules.sbom.services import storage
+from app.modules.sbom.services import collector_service, storage
 from app.modules.sbom.services.deploy_check import LOOKBACK
 from app.modules.sbom.services.oidc import OidcClaims
 
@@ -464,19 +464,27 @@ async def test_failure_error_keeps_last_2000_chars(
     assert event.collector_error == "a" * 1996 + "tail"
 
 
-async def test_failure_increment_is_atomic_in_sql(
-    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
-) -> None:
-    event = await _event(db_session, deployment_id=1, expected=["api", "web"])
+async def test_record_failure_increments_in_sql(db_session: AsyncSession) -> None:
+    event = await _event(db_session, deployment_id=1, expected=["api"])
     await db_session.commit()
-    stale = event.collector_attempts  # in-memory copy that never sees the other report
+    assert event.collector_attempts == {}
+    await db_session.execute(
+        update(SbomDeployEventDB)
+        .where(SbomDeployEventDB.id == event.id)
+        .values(collector_attempts={"api": 1})
+        .execution_options(synchronize_session=False)
+    )
 
-    assert (await _failure(client, event.id, component="api")).status_code == 204
-    assert (await _failure(client, event.id, component="web")).status_code == 204
-    assert (await _failure(client, event.id, component="api")).status_code == 204
-    assert stale == {}
-    await db_session.refresh(event)
-    assert event.collector_attempts == {"api": 2, "web": 1}
+    assert await collector_service.record_failure(db_session, event, "api", "x") == 2
+    assert await collector_service.record_failure(db_session, event, "web", "y") == 1
+    row = (
+        await db_session.execute(
+            select(SbomDeployEventDB.collector_attempts)
+            .where(SbomDeployEventDB.id == event.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert row == {"api": 2, "web": 1}
 
 
 async def test_failure_for_unexpected_component_is_400(
@@ -519,7 +527,7 @@ async def test_late_upload_of_older_deploy_is_not_current(
     configured: None,
     puts: dict[str, bytes],
 ) -> None:
-    project = await _project(db_session)
+    await _project(db_session)
     older = await _event(
         db_session, deployment_id=1, age=timedelta(hours=5), expected=["api"], sha="a" * 40
     )
@@ -541,9 +549,8 @@ async def test_late_upload_of_older_deploy_is_not_current(
     }
     assert links[UUID(first.json()["document_id"])] is True
     late_id = UUID(late.json()["document_id"])
-    assert late_id not in links or links[late_id] is False
+    assert links[late_id] is False
     assert await _count(db_session, SbomDocumentDB) == 2
-    assert project.id is not None
 
 
 async def test_failure_unknown_event_and_action_event(

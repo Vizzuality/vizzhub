@@ -325,6 +325,28 @@ async def _superseded(
     return found.first() is not None
 
 
+async def _link_project(
+    db: AsyncSession, document_id: UUID, project_id: UUID, component: str, target: DeployTarget
+) -> bool:
+    """Link the document to the project; make it current unless a newer deploy holds the slot."""
+    if not await _superseded(db, document_id, project_id, target, component):
+        await _mark_current(db, document_id, project_id, component, target.environment)
+        return True
+    await db.execute(
+        pg_insert(SbomDocumentProjectDB)
+        .values(document_id=document_id, project_id=project_id, is_current=False)
+        .on_conflict_do_nothing(index_elements=["document_id", "project_id"])
+    )
+    logger.info(
+        "sbom_current_superseded",
+        document_id=str(document_id),
+        event_id=str(target.event_id) if target.event_id else None,
+        component=component,
+        environment=target.environment,
+    )
+    return False
+
+
 async def _duplicate(
     db: AsyncSession,
     document_id: UUID,
@@ -348,23 +370,22 @@ async def _duplicate(
         .tuples()
         .all()
     )
-    restored = [pid for pid in project_ids if links.get(pid) is not True]
-    environment = target.environment
     restored = [
         pid
-        for pid in restored
-        if not await _superseded(db, document_id, pid, target, headers.component)
+        for pid in project_ids
+        if links.get(pid) is not True
+        and await _link_project(db, document_id, pid, headers.component, target)
     ]
-    for project_id in restored:
-        await _mark_current(db, document_id, project_id, headers.component, environment)
     if restored:
         logger.info(
             "sbom_received",
             duplicate=True,
             document_id=str(document_id),
             component=headers.component,
-            environment=environment,
+            environment=target.environment,
             digest=headers.digest,
+            fidelity=target.fidelity,
+            event_id=str(target.event_id) if target.event_id else None,
             restored_project_ids=[str(p) for p in restored],
         )
     return IngestOutcome(
@@ -430,13 +451,8 @@ async def ingest(
         return await _duplicate(db, raced_id, project_ids, headers, target)
 
     await _insert_components(db, document_id, parsed)
-    current_ids = [
-        pid
-        for pid in project_ids
-        if not await _superseded(db, document_id, pid, target, headers.component)
-    ]
-    for project_id in current_ids:
-        await _mark_current(db, document_id, project_id, headers.component, target.environment)
+    for project_id in project_ids:
+        await _link_project(db, document_id, project_id, headers.component, target)
     await db.flush()
 
     logger.info(
