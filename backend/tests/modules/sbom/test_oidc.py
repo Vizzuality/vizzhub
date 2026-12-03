@@ -127,3 +127,33 @@ async def test_jwks_failure_is_oidc_error(
     with pytest.raises(OidcError) as exc:
         await verify_github_oidc(_token(rsa_key))
     assert exc.value.reason == "jwks_unavailable"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ValueError("Expecting value"), jwt.PyJWKSetError("no usable keys")],
+)
+@pytest.mark.asyncio
+async def test_bad_jwks_payload_is_jwks_unavailable(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def boom(_t: str) -> None:
+        raise error
+
+    monkeypatch.setattr(oidc._jwks_client, "get_signing_key_from_jwt", boom)
+    with pytest.raises(OidcError) as exc:
+        await verify_github_oidc(_token(rsa_key))
+    assert exc.value.reason == "jwks_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_unknown_kid_is_invalid_token(
+    rsa_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(_t: str) -> None:
+        raise jwt.PyJWKClientError("Unable to find a signing key")
+
+    monkeypatch.setattr(oidc._jwks_client, "get_signing_key_from_jwt", boom)
+    with pytest.raises(OidcError) as exc:
+        await verify_github_oidc(_token(rsa_key))
+    assert exc.value.reason == "invalid_token"

@@ -59,10 +59,13 @@ async def verify_github_oidc(token: str) -> OidcClaims:
     settings = get_settings()
     try:
         signing_key = await asyncio.to_thread(_jwks_client.get_signing_key_from_jwt, token)
-    except jwt.PyJWKClientConnectionError:
+    except (jwt.PyJWKClientConnectionError, jwt.PyJWKSetError):
         raise OidcError("jwks_unavailable") from None
     except jwt.PyJWTError:
         raise OidcError("invalid_token") from None
+    except ValueError:
+        # The JWKS endpoint answered with something that is not JSON.
+        raise OidcError("jwks_unavailable") from None
 
     try:
         payload = jwt.decode(

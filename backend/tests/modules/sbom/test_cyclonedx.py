@@ -92,3 +92,56 @@ def test_counts_and_license_summary() -> None:
         {"name": "LGPL-2.1-or-later", "count": 1},
         {"name": "Zlib", "count": 1},
     ]
+
+
+def _doc(**extra) -> dict:
+    return {"bomFormat": "CycloneDX", "specVersion": "1.5", **extra}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _doc(components={"name": "x"}),
+        _doc(components="x"),
+        _doc(components=["not-a-dict"]),
+        _doc(components=[{"name": "a", "components": ["nope"]}]),
+        _doc(components=[{"name": "a", "components": {"name": "b"}}]),
+        _doc(components=[{"name": "a", "licenses": ["MIT"]}]),
+        _doc(components=[{"name": "a", "licenses": {"license": {"id": "MIT"}}}]),
+        _doc(components=[{"name": "a", "licenses": [{"license": "MIT"}]}]),
+        _doc(components=[{"name": "a", "licenses": [{"expression": 7}]}]),
+        _doc(components=[{"name": 5}]),
+        _doc(components=[{"name": "a", "version": 1}]),
+        _doc(components=[{"name": "a", "purl": ["pkg:npm/a"]}]),
+        _doc(components=[{"name": "a", "type": {}}]),
+        _doc(metadata="x"),
+        {"bomFormat": "CycloneDX", "specVersion": "1.5555555555"},
+    ],
+)
+def test_parse_rejects_malformed_structure(data: dict) -> None:
+    with pytest.raises(InvalidSbomError):
+        parse_cyclonedx(data)
+
+
+def test_parse_rejects_non_dict_document() -> None:
+    with pytest.raises(InvalidSbomError):
+        parse_cyclonedx(["CycloneDX"])  # type: ignore[arg-type]
+
+
+def test_parse_rejects_pathologically_deep_nesting() -> None:
+    root: dict = {"name": "root"}
+    node = root
+    for i in range(5000):
+        child: dict = {"name": f"n{i}"}
+        node["components"] = [child]
+        node = child
+    with pytest.raises(InvalidSbomError):
+        parse_cyclonedx(_doc(components=[root]))
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [{"components": {"name": "x"}}, {"components": "syft"}, [{"name": 3}], "syft", [["a"]]],
+)
+def test_odd_generator_shapes_are_ignored(tools: object) -> None:
+    assert parse_cyclonedx(_doc(metadata={"tools": tools})).generator is None

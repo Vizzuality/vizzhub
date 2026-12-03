@@ -3,5 +3,7 @@
 from fastapi import APIRouter
 
 from app.modules.sbom import models as _models  # noqa: F401  (register tables)
+from app.modules.sbom.api import ingest
 
 router = APIRouter()
+router.include_router(ingest.router)
