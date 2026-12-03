@@ -402,7 +402,7 @@ jobs:
         continue-on-error: true
 
       - name: SBOM
-        uses: Vizzuality/sbom@73c768d6650a5301240d205673c295b2256597c7  # v1.2.0
+        uses: Vizzuality/sbom@e8868743f373ae16b89d438acc6f5839d6d63071  # v1.2.2
         with:
           images: |
             backend=${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/hub/backend:${{ github.sha }}
