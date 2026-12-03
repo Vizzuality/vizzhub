@@ -1,5 +1,6 @@
 """Pydantic schemas for the SBOM API."""
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -148,3 +149,64 @@ class PlatformServiceOut(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+
+
+MappingTarget = Literal["production", "staging", "ignored"]
+CollectionMode = Literal["action", "collector"]
+
+
+class EnvironmentNameOut(BaseModel):
+    id: UUID
+    name: str
+    target: MappingTarget | None
+    mode: CollectionMode
+    deploy_count: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class EnvironmentMappingUpdate(BaseModel):
+    target: MappingTarget | None
+    mode: CollectionMode
+
+
+_COMPONENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def _relative_path(value: str) -> str:
+    if value.startswith("/") or ".." in value.split("/"):
+        raise ValueError("must be a relative path without '..' segments")
+    return value
+
+
+class CollectorComponentIn(BaseModel):
+    name: str
+    context: str = Field(default=".", min_length=1, max_length=255)
+    dockerfile: str = Field(default="Dockerfile", min_length=1, max_length=255)
+    target: str | None = Field(default=None, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, value: str) -> str:
+        if not _COMPONENT_NAME.fullmatch(value):
+            raise ValueError("name must match [a-z0-9][a-z0-9-]{0,63}")
+        return value
+
+    @field_validator("context", "dockerfile")
+    @classmethod
+    def _valid_path(cls, value: str) -> str:
+        return _relative_path(value)
+
+    @field_validator("target")
+    @classmethod
+    def _blank_target(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class CollectorComponentOut(BaseModel):
+    id: UUID
+    name: str
+    context: str
+    dockerfile: str
+    target: str | None
+    source: str

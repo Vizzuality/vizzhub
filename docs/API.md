@@ -1236,6 +1236,12 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | POST | `/sbom/projects/{project_id}/platform` | `sbom:manage`. Body `name` (required), `version`, `provider`, `notes`. `201`; `404` unknown project; `409` if the same name and provider already exist for the project. |
 | PATCH | `/sbom/platform/{service_id}` | `sbom:manage`. Partial update. `404` / `409`. |
 | DELETE | `/sbom/platform/{service_id}` | `sbom:manage`. `204`; `404`. |
+| GET | `/sbom/projects/{project_id}/environments` | GitHub deployment environment names seen for the project's `github_repo` (matched case-insensitively), most recently seen first: `id`, `name`, `target` (`production`, `staging`, `ignored` or null = unmapped), `mode` (`action` or `collector`), `deploy_count`, `first_seen_at`, `last_seen_at`. Empty when the project has no repo; `404` unknown project. |
+| PATCH | `/sbom/environments/{environment_id}` | `sbom:manage`. Body `{"target": "production" \| "staging" \| "ignored" \| null, "mode": "action" \| "collector"}`. Applies to future deployments only; stored events and documents are not rewritten. `400` invalid value; `404`. |
+| GET | `/sbom/projects/{project_id}/collector-components` | Docker build recipes the central collector rebuilds: `id`, `name`, `context`, `dockerfile`, `target`, `source`. `404` unknown project. |
+| POST | `/sbom/projects/{project_id}/collector-components` | `sbom:manage`. Body `name` (`[a-z0-9][a-z0-9-]{0,63}`), `context` (default `.`), `dockerfile` (default `Dockerfile`), `target` (optional build stage). Paths must be relative, without `..` segments, at most 255 characters. `201`; `400` invalid input; `404`; `409` duplicate name for the project. |
+| PATCH | `/sbom/collector-components/{component_id}` | `sbom:manage`. Same body as POST; omitted fields are kept. `400` / `404` / `409`. |
+| DELETE | `/sbom/collector-components/{component_id}` | `sbom:manage`. `204`; `404`. |
 
 Platform services are also returned by `/sbom/search` (same scope rules as image hits): hits have `source: "platform"` (image hits have `source: "image"`), `component: "platform"` and `version_known`. A service with no version matches every version constraint and has `version_known: false`.
 
