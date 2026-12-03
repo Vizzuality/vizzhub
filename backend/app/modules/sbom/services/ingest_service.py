@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models import (
     SbomComponentDB,
+    SbomDeployEventDB,
     SbomDocumentDB,
     SbomDocumentProjectDB,
 )
@@ -64,6 +65,19 @@ class SbomHeaders:
 
 
 @dataclass(frozen=True)
+class DeployTarget:
+    """The deploy an SBOM describes, however the upload was authenticated."""
+
+    repository_id: int
+    repository: str
+    commit_sha: str
+    ref: str
+    workflow_run_url: str
+    environment: str
+    fidelity: str
+
+
+@dataclass(frozen=True)
 class SbomBody:
     gz_bytes: bytes
     json_bytes: bytes
@@ -85,6 +99,30 @@ def check_environment(claims: OidcClaims) -> str:
     if len(claims.sha) > _SHA_MAX or len(claims.ref) > _REF_MAX:
         raise IngestRejectedError(400, "invalid_claims")
     return environment
+
+
+def action_target(claims: OidcClaims, environment: str) -> DeployTarget:
+    return DeployTarget(
+        repository_id=claims.repository_id,
+        repository=claims.repository,
+        commit_sha=claims.sha,
+        ref=claims.ref,
+        workflow_run_url=claims.workflow_run_url,
+        environment=environment,
+        fidelity="exact",
+    )
+
+
+def collector_target(claims: OidcClaims, event: SbomDeployEventDB, fidelity: str) -> DeployTarget:
+    return DeployTarget(
+        repository_id=event.repository_id,
+        repository=event.repository_full_name,
+        commit_sha=event.commit_sha,
+        ref=f"deploy:{event.raw_environment}"[:_REF_MAX],
+        workflow_run_url=claims.workflow_run_url,
+        environment=event.environment,
+        fidelity=fidelity,
+    )
 
 
 def parse_headers(headers: Mapping[str, str]) -> SbomHeaders:
@@ -189,16 +227,16 @@ async def parse_body(body: SbomBody) -> ParsedBom:
 
 
 async def _existing_document_id(
-    db: AsyncSession, claims: OidcClaims, headers: SbomHeaders, environment: str
+    db: AsyncSession, target: DeployTarget, headers: SbomHeaders
 ) -> UUID | None:
     return (
         await db.execute(
             select(SbomDocumentDB.id).where(
-                SbomDocumentDB.repository_id == claims.repository_id,
+                SbomDocumentDB.repository_id == target.repository_id,
                 SbomDocumentDB.digest == headers.digest,
-                SbomDocumentDB.commit_sha == claims.sha,
+                SbomDocumentDB.commit_sha == target.commit_sha,
                 SbomDocumentDB.component == headers.component,
-                SbomDocumentDB.environment == environment,
+                SbomDocumentDB.environment == target.environment,
             )
         )
     ).scalar_one_or_none()
@@ -292,40 +330,39 @@ async def _duplicate(
 
 async def ingest(
     db: AsyncSession,
-    claims: OidcClaims,
-    environment: str,
+    target: DeployTarget,
     headers: SbomHeaders,
     body: SbomBody,
     parsed: ParsedBom,
 ) -> IngestOutcome:
     try:
-        resolved = await resolve_repository(db, claims.repository_id, claims.repository)
+        resolved = await resolve_repository(db, target.repository_id, target.repository)
     except RepositoryMismatchError:
         raise IngestRejectedError(409, "repository_mismatch") from None
     if not resolved.projects:
         raise IngestRejectedError(404, "unknown_repository")
 
     project_ids = sorted(p.id for p in resolved.projects)
-    existing_id = await _existing_document_id(db, claims, headers, environment)
+    existing_id = await _existing_document_id(db, target, headers)
     if existing_id is not None:
-        return await _duplicate(db, existing_id, project_ids, headers, environment)
+        return await _duplicate(db, existing_id, project_ids, headers, target.environment)
 
     document_id = uuid4()
-    storage_key = storage.sbom_storage_key(claims.repository_id, document_id)
+    storage_key = storage.sbom_storage_key(target.repository_id, document_id)
     await asyncio.to_thread(storage.put_sbom, storage_key, body.gz_bytes)
 
     inserted = await db.execute(
         pg_insert(SbomDocumentDB)
         .values(
             id=document_id,
-            repository_id=claims.repository_id,
+            repository_id=target.repository_id,
             component=headers.component,
-            environment=environment,
+            environment=target.environment,
             image=headers.image,
             digest=headers.digest,
-            commit_sha=claims.sha,
-            ref=claims.ref,
-            workflow_run_url=claims.workflow_run_url,
+            commit_sha=target.commit_sha,
+            ref=target.ref,
+            workflow_run_url=target.workflow_run_url,
             generator=parsed.generator[:_GENERATOR_MAX] if parsed.generator else None,
             spec_version=parsed.spec_version,
             storage_key=storage_key,
@@ -334,30 +371,31 @@ async def ingest(
             counts_by_type=parsed.counts_by_type,
             licenses=parsed.licenses,
             expected_components=headers.expected_components,
+            fidelity=target.fidelity,
         )
         .on_conflict_do_nothing(constraint="uq_sbom_documents_deploy")
         .returning(SbomDocumentDB.id)
     )
     if inserted.scalar_one_or_none() is None:
         # A concurrent upload of the same deploy won the race.
-        raced_id = await _existing_document_id(db, claims, headers, environment)
+        raced_id = await _existing_document_id(db, target, headers)
         if raced_id is None:
             raise RuntimeError("sbom_document conflict without a matching row")
-        return await _duplicate(db, raced_id, project_ids, headers, environment)
+        return await _duplicate(db, raced_id, project_ids, headers, target.environment)
 
     await _insert_components(db, document_id, parsed)
     for project_id in project_ids:
-        await _mark_current(db, document_id, project_id, headers.component, environment)
+        await _mark_current(db, document_id, project_id, headers.component, target.environment)
     await db.flush()
 
     logger.info(
         "sbom_received",
-        repository=claims.repository,
-        repository_id=claims.repository_id,
+        repository=target.repository,
+        repository_id=target.repository_id,
         component=headers.component,
-        environment=environment,
+        environment=target.environment,
         digest=headers.digest,
-        commit_sha=claims.sha,
+        commit_sha=target.commit_sha,
         component_count=len(parsed.components),
         project_ids=[str(p) for p in project_ids],
     )

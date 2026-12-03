@@ -1,10 +1,13 @@
-"""Tests for the collector identity check and GET /api/sbom/collector/jobs."""
+"""Tests for the collector identity check, jobs, uploads and failure reports."""
 
+import gzip
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -12,14 +15,21 @@ from app.core.models.project import ProjectDB, ProjectStatus
 from app.modules.sbom.api import ingest as ingest_api
 from app.modules.sbom.models import (
     SbomCollectorComponentDB,
+    SbomComponentDB,
     SbomDeployEventDB,
     SbomDocumentDB,
+    SbomDocumentProjectDB,
     SbomRepositoryDB,
 )
+from app.modules.sbom.services import storage
 from app.modules.sbom.services.deploy_check import LOOKBACK
 from app.modules.sbom.services.oidc import OidcClaims
 
 URL = "/api/sbom/collector/jobs"
+UPLOAD_URL = "/api/sbom/collector/uploads"
+FAILURE_URL = "/api/sbom/collector/failures"
+FIXTURE = Path(__file__).parent / "fixtures" / "syft_small.cdx.json"
+DIGEST = "sha256:" + "d" * 64
 REPO = "acme/app"
 REPO_ID = 7700
 COLLECTOR_ID = 9900
@@ -270,3 +280,217 @@ async def test_oldest_first_and_limit(
     assert [j["components"][0]["name"] for j in jobs] == ["c2", "c3"]
     assert (await _get(client, "?limit=51")).status_code == 400
     assert (await _get(client, "?limit=0")).status_code == 400
+
+
+@pytest.fixture
+def puts(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    stored: dict[str, bytes] = {}
+    monkeypatch.setattr(storage, "put_sbom", lambda key, data: stored.__setitem__(key, data))
+    return stored
+
+
+async def _upload(client: AsyncClient, **overrides: str | None) -> Any:
+    headers: dict[str, str | None] = {
+        "Authorization": "Bearer good-token",
+        "Content-Encoding": "gzip",
+        "X-Sbom-Image": "registry.example/acme/api:abc",
+        "X-Sbom-Digest": DIGEST,
+        "X-Sbom-Component": "api",
+        "X-Sbom-Fidelity": "rebuilt",
+    }
+    headers.update(overrides)
+    body = gzip.compress(FIXTURE.read_bytes())
+    return await client.post(
+        UPLOAD_URL, content=body, headers={k: v for k, v in headers.items() if v is not None}
+    )
+
+
+async def _count(db: AsyncSession, model: Any) -> int:
+    return (await db.execute(select(func.count()).select_from(model))).scalar_one()
+
+
+async def test_upload_stores_rebuilt_document(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    event = await _event(db_session, deployment_id=1)
+    await db_session.commit()
+
+    response = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert response.status_code == 201
+    assert response.json()["duplicate"] is False
+    document = (await db_session.execute(select(SbomDocumentDB))).scalar_one()
+    assert document.fidelity == "rebuilt"
+    assert document.repository_id == REPO_ID
+    assert document.commit_sha == SHA
+    assert document.environment == "production"
+    assert document.component == "api"
+    assert document.ref == "deploy:Production"
+    assert document.workflow_run_url.endswith("/actions/runs/5")
+    assert document.expected_components == ["api"]
+    assert len(puts) == 1
+    link = (await db_session.execute(select(SbomDocumentProjectDB))).scalar_one()
+    assert link.project_id == project.id
+    assert link.is_current is True
+
+
+async def test_upload_uses_event_expected_components(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    await _project(db_session)
+    event = await _event(db_session, deployment_id=1, expected=["api", "web"])
+    await db_session.commit()
+
+    response = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert response.status_code == 201
+    document = (await db_session.execute(select(SbomDocumentDB))).scalar_one()
+    assert document.expected_components == ["api", "web"]
+    assert document.fidelity == "rebuilt"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_status", "detail"),
+    [
+        ({"X-Sbom-Component": "other"}, 400, "unexpected_component"),
+        ({"X-Sbom-Fidelity": "exact"}, 400, "invalid_fidelity"),
+        ({"X-Sbom-Fidelity": None}, 400, "invalid_fidelity"),
+        ({"X-Sbom-Deploy-Event": "not-a-uuid"}, 400, "invalid_event"),
+        ({"X-Sbom-Deploy-Event": "00000000-0000-0000-0000-000000000000"}, 404, "unknown_event"),
+    ],
+)
+async def test_upload_rejections_store_nothing(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+    overrides: dict[str, str | None],
+    expected_status: int,
+    detail: str,
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    event = await _event(db_session, deployment_id=1)
+    await db_session.commit()
+
+    headers = {"X-Sbom-Deploy-Event": str(event.id), **overrides}
+    response = await _upload(client, **headers)
+    assert response.status_code == expected_status
+    assert response.json()["detail"] == detail
+    assert await _count(db_session, SbomDocumentDB) == 0
+    assert await _count(db_session, SbomComponentDB) == 0
+    assert puts == {}
+
+
+async def test_upload_for_action_event_is_forbidden(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    event = await _event(db_session, deployment_id=1, mode="action")
+    await db_session.commit()
+
+    response = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert response.status_code == 403
+    assert response.json()["detail"] == "not_collector_event"
+    assert await _count(db_session, SbomDocumentDB) == 0
+
+
+async def test_upload_requires_collector_identity(
+    client: AsyncClient, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    oidc["claims"] = _claims(repository_id=1)
+    response = await _upload(
+        client, **{"X-Sbom-Deploy-Event": "00000000-0000-0000-0000-000000000000"}
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "not_collector"
+
+
+async def _failure(
+    client: AsyncClient, event_id: Any, component: str = "api", error: str = "x"
+) -> Any:
+    return await client.post(
+        FAILURE_URL,
+        json={"event_id": str(event_id), "component": component, "error": error},
+        headers={"Authorization": "Bearer good-token"},
+    )
+
+
+async def test_failures_count_attempts_and_drop_component(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    await _component(db_session, project, "web")
+    event = await _event(db_session, deployment_id=1)
+    await db_session.commit()
+
+    for attempt in range(1, 4):
+        assert (await _failure(client, event.id, error=f"boom {attempt}")).status_code == 204
+        jobs = (await _get(client)).json()
+        names = [c["name"] for c in jobs[0]["components"]]
+        assert ("api" in names) is (attempt < 3)
+        assert "web" in names
+    await db_session.refresh(event)
+    assert event.collector_attempts == {"api": 3}
+    assert event.collector_error == "boom 3"
+
+
+async def test_failure_error_keeps_last_2000_chars(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    event = await _event(db_session, deployment_id=1)
+    await db_session.commit()
+
+    assert (await _failure(client, event.id, error="a" * 3000 + "tail")).status_code == 204
+    await db_session.refresh(event)
+    assert event.collector_error == "a" * 1996 + "tail"
+
+
+async def test_failure_unknown_event_and_action_event(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    action = await _event(db_session, deployment_id=1, mode="action")
+    await db_session.commit()
+
+    missing = await _failure(client, "00000000-0000-0000-0000-000000000000")
+    assert missing.status_code == 404
+    forbidden = await _failure(client, action.id)
+    assert forbidden.status_code == 403
+    assert forbidden.json()["detail"] == "not_collector_event"
+    await db_session.refresh(action)
+    assert action.collector_attempts == {}
+
+
+async def test_failure_requires_collector_identity(
+    client: AsyncClient, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    oidc["claims"] = _claims(job_workflow_ref="other")
+    response = await _failure(client, "00000000-0000-0000-0000-000000000000")
+    assert response.status_code == 403
+    assert response.json()["detail"] == "not_collector"
+
+
+async def test_failure_invalid_body_is_400(
+    client: AsyncClient, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    response = await client.post(
+        FAILURE_URL,
+        json={"event_id": "nope", "component": "API!", "error": "x"},
+        headers={"Authorization": "Bearer good-token"},
+    )
+    assert response.status_code == 400

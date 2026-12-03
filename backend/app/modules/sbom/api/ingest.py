@@ -81,7 +81,9 @@ async def ingest_sbom(request: Request, response: Response, db: DBSession) -> In
             request.stream(), request.headers.get("content-length")
         )
         parsed = await ingest_service.parse_body(body)
-        outcome = await ingest_service.ingest(db, claims, environment, headers, body, parsed)
+        outcome = await ingest_service.ingest(
+            db, ingest_service.action_target(claims, environment), headers, body, parsed
+        )
     except IngestRejectedError as exc:
         logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code, **context)
         raise rejected_http(exc) from None

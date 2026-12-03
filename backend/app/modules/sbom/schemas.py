@@ -210,6 +210,12 @@ class CollectorJobComponent(BaseModel):
     target: str | None
 
 
+class CollectorFailure(BaseModel):
+    event_id: UUID
+    component: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    error: str = Field(max_length=100_000)
+
+
 class CollectorJob(BaseModel):
     event_id: UUID
     repository: str
