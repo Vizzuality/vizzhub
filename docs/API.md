@@ -1210,13 +1210,17 @@ the `check_sbom_coverage` job (every 15 minutes) can flag deploys without an SBO
 with `{"result": "recorded" | "ignored"}`, or `200` `{"result": "pong"}` for `ping`. Errors: `400`
 invalid JSON, `401` bad signature, `413` body too large, `503` secret not configured.
 
+The coverage check is per deploy commit and environment, not per component: a deploy counts as
+covered once any SBOM for that commit arrives, so a multi-image deploy where only one image uploads
+is still `ok`.
+
 ### Read endpoints
 
 All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:export` (`manager`).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/sbom/search?q=<package>[&include_history=false&limit=200]` | Projects whose SBOMs contain a package. `limit` 1-1000; response has `items`, `total`, `truncated`. `400` on an invalid query. |
+| GET | `/sbom/search?q=<package>[&include_history=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. `400` on an invalid query. |
 | GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`). |
 | GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment. |
 | GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200). |

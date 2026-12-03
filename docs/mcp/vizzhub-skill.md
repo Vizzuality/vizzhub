@@ -221,7 +221,8 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 
 **Conventions:**
 - Requires `sbom:view` permission
-- "Current" means the live production SBOM of live projects (finished projects: the delivery SBOM). `include_history=true` also covers superseded SBOMs
+- `sbom_search` covers the current production SBOMs of live projects only. Finished projects (their delivery SBOM) appear only with `include_history=true` (which also covers superseded SBOMs) or via `sbom_get_project`
+- `sbom_search` syntax: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21`, or a prefix `log4j*`
 - `package` syntax matches the UI: `openssl`, `openssl < 3.0.15`, `lodash >= 4.17.0`, or a prefix `log4j*` (at least 2 characters before the `*`). A malformed query returns `{error}` with the reason
 - If `truncated` is true the hit list is incomplete (`total` is the real count); narrow the query before drawing conclusions
 - Unknown or invalid `project_id` returns an empty `documents` list, not an error

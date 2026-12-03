@@ -32,15 +32,17 @@ async def sbom_search(package: str, include_history: bool = False) -> str:
     `total` is the real match count, so narrow the query. A bad query returns
     `{error}` with the reason; fix the query and retry.
 
-    "Current" means the live production SBOM of live projects (finished
-    projects: the delivery SBOM). include_history=true also searches
-    superseded SBOMs and projects outside that scope.
+    The default search covers the current production SBOMs of LIVE projects
+    only. Finished projects (their delivery SBOM) appear only with
+    include_history=true, which also searches superseded SBOMs, or through
+    sbom_get_project for a known project.
 
     Args:
         package: Package name with an optional version constraint, same syntax
-            as the UI: `openssl`, `openssl < 3.0.15`, `lodash >= 4.17.0`, or a
-            prefix `log4j*` (at least 2 characters before the `*`). Names are
-            case-insensitive.
+            as the UI: `openssl`, `openssl < 3.0.15`, `lodash >= 4.17.0`,
+            `lodash@4.17.21` (exact version), a purl such as
+            `pkg:npm/lodash@4.17.21` (qualifiers ignored), or a prefix `log4j*`
+            (at least 2 characters before the `*`). Names are case-insensitive.
         include_history: Include superseded SBOMs (is_current=false).
     """
     async with get_read_session() as session:
