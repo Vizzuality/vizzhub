@@ -10,7 +10,13 @@ import { ProjectProvider } from '@/core/contexts/ProjectContext';
 import ProjectSbom from '../pages/ProjectSbom';
 import SbomSearch from '../pages/SbomSearch';
 import type { Project } from '@/core/types/project';
-import type { DocumentSummary, PlatformService, SbomComponent } from '../types/sbom';
+import type {
+  CollectorComponent,
+  DocumentSummary,
+  EnvironmentName,
+  PlatformService,
+  SbomComponent,
+} from '../types/sbom';
 
 function doc(overrides: Partial<DocumentSummary> = {}): DocumentSummary {
   return {
@@ -29,6 +35,7 @@ function doc(overrides: Partial<DocumentSummary> = {}): DocumentSummary {
     counts_by_type: { npm: 1, pypi: 1 },
     licenses: [{ name: 'MIT', count: 2 }],
     is_current: true,
+    fidelity: 'exact',
     ...overrides,
   };
 }
@@ -96,7 +103,31 @@ function service(overrides: Partial<PlatformService> = {}): PlatformService {
   };
 }
 
+function env(overrides: Partial<EnvironmentName> = {}): EnvironmentName {
+  return {
+    id: 'e1',
+    name: 'production',
+    target: 'production',
+    mode: 'action',
+    deploy_count: 4,
+    first_seen_at: '2026-11-01T10:00:00Z',
+    last_seen_at: '2026-12-01T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function useEnvironments(
+  envs: EnvironmentName[],
+  components: CollectorComponent[] = [],
+): void {
+  server.use(
+    http.get('/api/sbom/projects/p1/environments', () => HttpResponse.json(envs)),
+    http.get('/api/sbom/projects/p1/collector-components', () => HttpResponse.json(components)),
+  );
+}
+
 function useDefaults(docs: DocumentSummary[] = [doc()], services: PlatformService[] = []): void {
+  useEnvironments([]);
   server.use(
     http.get('/api/sbom/projects/p1/platform', () => HttpResponse.json(services)),
     http.get('/api/sbom/projects/p1', () => HttpResponse.json(docs)),
@@ -324,6 +355,175 @@ describe('ProjectSbom staging and platform', () => {
     });
     expect(within(table).getByText('PostgreSQL')).toBeInTheDocument();
     expect(within(table).getByText('unknown')).toBeInTheDocument();
+  });
+});
+
+describe('ProjectSbom fidelity', () => {
+  it('shows the fidelity of each summary card', async () => {
+    useDefaults([doc({ fidelity: 'rebuilt' })]);
+    renderPage(['sbom:view']);
+    expect(await screen.findByText('Rebuilt')).toBeInTheDocument();
+  });
+});
+
+describe('DeployEnvironmentsSection', () => {
+  const unmapped = env({ id: 'e2', name: 'qa', target: null, deploy_count: 1 });
+  const mapped = env();
+
+  it('lists unmapped names first and collapses previews', async () => {
+    useDefaults();
+    useEnvironments([
+      mapped,
+      env({ id: 'e3', name: 'pr-42', target: null }),
+      env({ id: 'e4', name: 'Preview-abc', target: 'ignored' }),
+      unmapped,
+    ]);
+    const user = userEvent.setup();
+    renderPage(['sbom:view']);
+    const section = await screen.findByRole('region', { name: 'Deploy environments' });
+    await within(section).findByText('qa');
+    const names = within(section)
+      .getAllByRole('row')
+      .map((r) => r.textContent ?? '');
+    expect(names[1]).toContain('qa');
+    expect(names[2]).toContain('production');
+    expect(within(section).getByText('Previews (2)')).toBeInTheDocument();
+    expect(within(section).getByText('pr-42')).not.toBeVisible();
+    await user.click(within(section).getByText('Previews (2)'));
+    expect(within(section).getByText('pr-42')).toBeVisible();
+  });
+
+  it('shows plain text and no selects without sbom:manage', async () => {
+    useDefaults();
+    useEnvironments([mapped, unmapped]);
+    renderPage(['sbom:view']);
+    const section = await screen.findByRole('region', { name: 'Deploy environments' });
+    await within(section).findByText('qa');
+    expect(within(section).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(section).getByText('Unmapped')).toBeInTheDocument();
+  });
+
+  it('PATCHes target and mode when the target changes', async () => {
+    useDefaults();
+    useEnvironments([unmapped]);
+    let body: unknown = null;
+    server.use(
+      http.patch('/api/sbom/environments/e2', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ...unmapped, target: 'staging' });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.selectOptions(await screen.findByLabelText('Target for qa'), 'staging');
+    await waitFor(() => expect(body).toEqual({ target: 'staging', mode: 'action' }));
+  });
+
+  it('PATCHes a null target when set back to unmapped', async () => {
+    useDefaults();
+    useEnvironments([mapped]);
+    let body: unknown = null;
+    server.use(
+      http.patch('/api/sbom/environments/e1', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ...mapped, target: null });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.selectOptions(await screen.findByLabelText('Target for production'), '');
+    await waitFor(() => expect(body).toEqual({ target: null, mode: 'action' }));
+  });
+
+  it('PATCHes the mode keeping the target', async () => {
+    useDefaults();
+    useEnvironments([mapped]);
+    let body: unknown = null;
+    server.use(
+      http.patch('/api/sbom/environments/e1', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ...mapped, mode: 'collector' });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.selectOptions(await screen.findByLabelText('Mode for production'), 'collector');
+    await waitFor(() => expect(body).toEqual({ target: 'production', mode: 'collector' }));
+  });
+});
+
+describe('CollectorComponentsSection', () => {
+  const component: CollectorComponent = {
+    id: 'c1',
+    name: 'api',
+    context: '.',
+    dockerfile: 'Dockerfile',
+    target: null,
+    source: 'manual',
+  };
+
+  it('is hidden when no environment uses the collector', async () => {
+    useDefaults();
+    useEnvironments([env()], [component]);
+    renderPage(['sbom:view', 'sbom:manage']);
+    await screen.findByRole('region', { name: 'Deploy environments' });
+    await screen.findByText('production', { selector: 'td' });
+    expect(screen.queryByRole('region', { name: 'Collector components' })).not.toBeInTheDocument();
+  });
+
+  it('lists components without write controls for viewers', async () => {
+    useDefaults();
+    useEnvironments([env({ mode: 'collector' })], [component]);
+    renderPage(['sbom:view']);
+    const section = await screen.findByRole('region', { name: 'Collector components' });
+    expect(await within(section).findByText('Dockerfile')).toBeInTheDocument();
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('adds a component and shows the duplicate detail on 409', async () => {
+    useDefaults();
+    useEnvironments([env({ mode: 'collector' })]);
+    let body: unknown = null;
+    server.use(
+      http.post('/api/sbom/projects/p1/collector-components', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ detail: 'Component already declared' }, { status: 409 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Add component/ }));
+    await user.type(screen.getByLabelText('Name'), 'worker');
+    await user.clear(screen.getByLabelText('Context'));
+    await user.type(screen.getByLabelText('Context'), 'apps/worker');
+    await user.clear(screen.getByLabelText('Dockerfile'));
+    await user.type(screen.getByLabelText('Dockerfile'), 'apps/worker/Dockerfile');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already declared');
+    expect(body).toEqual({
+      name: 'worker',
+      context: 'apps/worker',
+      dockerfile: 'apps/worker/Dockerfile',
+      target: null,
+    });
+  });
+
+  it('deletes a component after confirmation', async () => {
+    useDefaults();
+    useEnvironments([env({ mode: 'collector' })], [component]);
+    let deleted = false;
+    server.use(
+      http.delete('/api/sbom/collector-components/c1', () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Delete api/ }));
+    expect(deleted).toBe(false);
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleted).toBe(true));
   });
 });
 

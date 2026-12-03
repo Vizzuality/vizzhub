@@ -6,6 +6,8 @@ import { Action, usePermission } from '@/core/permissions';
 import { SbomSummaryCard } from '../components/SbomSummaryCard';
 import { SbomComponentsTable } from '../components/SbomComponentsTable';
 import { componentsUrlSchema } from '../components/componentsUrlSchema';
+import { DeployEnvironmentsSection } from '../components/DeployEnvironmentsSection';
+import { CollectorComponentsSection } from '../components/CollectorComponentsSection';
 import { PlatformServicesSection } from '../components/PlatformServicesSection';
 import { SbomPrintDocument } from '../components/SbomPrintDocument';
 import type { PrintableDocument } from '../components/SbomPrintDocument';
@@ -73,6 +75,8 @@ export default function ProjectSbom(): JSX.Element {
           No SBOM yet. SBOMs arrive with production deploys.
         </p>
         <PlatformServicesSection projectId={projectId} />
+        <DeployEnvironmentsSection projectId={projectId} />
+        <CollectorComponentsSection projectId={projectId} />
       </div>
     );
   }
@@ -140,6 +144,9 @@ export default function ProjectSbom(): JSX.Element {
       </div>
 
       <PlatformServicesSection projectId={projectId} />
+
+      <DeployEnvironmentsSection projectId={projectId} />
+      <CollectorComponentsSection projectId={projectId} />
 
       <HistoryList projectId={projectId} />
 

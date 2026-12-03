@@ -3,9 +3,13 @@ import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 import { queryKeys } from '@/core/hooks/queryKeys';
 import { sbomApi } from '../services/sbom';
 import type {
+  CollectorComponent,
+  CollectorComponentInput,
   ComponentFilters,
   CoverageRow,
   DocumentSummary,
+  EnvironmentMappingInput,
+  EnvironmentName,
   PlatformService,
   PlatformServiceInput,
   SbomComponent,
@@ -102,5 +106,72 @@ export function useDeletePlatformService(
       queryClient.invalidateQueries({
         queryKey: queryKeys.sbom.platform(projectId),
       }),
+  });
+}
+
+export function useEnvironments(projectId: string): UseQueryResult<EnvironmentName[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.environments(projectId),
+    queryFn: () => sbomApi.listEnvironments(projectId),
+    enabled: !!projectId,
+    placeholderData: keepPreviousData,
+  });
+}
+
+interface EnvironmentVariables {
+  id: string;
+  input: EnvironmentMappingInput;
+}
+
+export function useUpdateEnvironment(
+  projectId: string,
+): UseMutationResult<EnvironmentName, Error, EnvironmentVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: EnvironmentVariables) => sbomApi.updateEnvironment(id, input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.sbom.environments(projectId) }),
+  });
+}
+
+export function useCollectorComponents(
+  projectId: string,
+  enabled = true,
+): UseQueryResult<CollectorComponent[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.collectorComponents(projectId),
+    queryFn: () => sbomApi.listCollectorComponents(projectId),
+    enabled: !!projectId && enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+interface CollectorSaveVariables {
+  id: string | null;
+  input: CollectorComponentInput;
+}
+
+export function useSaveCollectorComponent(
+  projectId: string,
+): UseMutationResult<CollectorComponent, Error, CollectorSaveVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: CollectorSaveVariables) =>
+      id
+        ? sbomApi.updateCollectorComponent(id, input)
+        : sbomApi.createCollectorComponent(projectId, input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.sbom.collectorComponents(projectId) }),
+  });
+}
+
+export function useDeleteCollectorComponent(
+  projectId: string,
+): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => sbomApi.deleteCollectorComponent(id),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.sbom.collectorComponents(projectId) }),
   });
 }

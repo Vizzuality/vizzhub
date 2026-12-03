@@ -1,3 +1,4 @@
+import { FidelityStatus } from './FidelityStatus';
 import { shortSha, formatDate, licenseLabel } from './sbomFormat';
 import type { DocumentSummary } from '../types/sbom';
 
@@ -44,6 +45,12 @@ export function SbomSummaryCard({ doc }: Props): JSX.Element {
         <div className="flex gap-2">
           <dt className="text-muted-foreground">Generator</dt>
           <dd>{doc.generator ?? '-'}</dd>
+        </div>
+        <div className="flex gap-2">
+          <dt className="text-muted-foreground">Fidelity</dt>
+          <dd>
+            <FidelityStatus fidelity={doc.fidelity} />
+          </dd>
         </div>
         <div className="flex gap-2">
           <dt className="text-muted-foreground">Components</dt>

@@ -297,6 +297,9 @@ export const queryKeys = {
       ['sbom', 'components', documentId, filters] as const,
     coverage: () => ['sbom', 'coverage'] as const,
     platform: (projectId: string) => ['sbom', 'platform', projectId] as const,
+    environments: (projectId: string) => ['sbom', 'environments', projectId] as const,
+    collectorComponents: (projectId: string) =>
+      ['sbom', 'collector-components', projectId] as const,
   },
   devstack: {
     all: ['devstack'] as const,

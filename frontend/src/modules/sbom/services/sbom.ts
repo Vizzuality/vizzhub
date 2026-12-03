@@ -1,8 +1,12 @@
 import api from '@/core/services/client';
 import type {
+  CollectorComponent,
+  CollectorComponentInput,
   ComponentFilters,
   CoverageRow,
   DocumentSummary,
+  EnvironmentMappingInput,
+  EnvironmentName,
   PlatformService,
   PlatformServiceInput,
   SbomComponent,
@@ -91,5 +95,53 @@ export const sbomApi = {
 
   deletePlatform: async (id: string): Promise<void> => {
     await api.delete(`/sbom/platform/${id}`);
+  },
+
+  listEnvironments: async (projectId: string): Promise<EnvironmentName[]> => {
+    const response = await api.get<EnvironmentName[]>(
+      `/sbom/projects/${projectId}/environments`,
+    );
+    return response.data;
+  },
+
+  updateEnvironment: async (
+    id: string,
+    input: EnvironmentMappingInput,
+  ): Promise<EnvironmentName> => {
+    const response = await api.patch<EnvironmentName>(`/sbom/environments/${id}`, input);
+    return response.data;
+  },
+
+  listCollectorComponents: async (projectId: string): Promise<CollectorComponent[]> => {
+    const response = await api.get<CollectorComponent[]>(
+      `/sbom/projects/${projectId}/collector-components`,
+    );
+    return response.data;
+  },
+
+  createCollectorComponent: async (
+    projectId: string,
+    input: CollectorComponentInput,
+  ): Promise<CollectorComponent> => {
+    const response = await api.post<CollectorComponent>(
+      `/sbom/projects/${projectId}/collector-components`,
+      input,
+    );
+    return response.data;
+  },
+
+  updateCollectorComponent: async (
+    id: string,
+    input: CollectorComponentInput,
+  ): Promise<CollectorComponent> => {
+    const response = await api.patch<CollectorComponent>(
+      `/sbom/collector-components/${id}`,
+      input,
+    );
+    return response.data;
+  },
+
+  deleteCollectorComponent: async (id: string): Promise<void> => {
+    await api.delete(`/sbom/collector-components/${id}`);
   },
 };

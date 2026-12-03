@@ -156,6 +156,7 @@ describe('SbomCoverage', () => {
       status: 'ok' as const,
       staging_last_deploy_at: null,
       staging_last_sbom_at: null,
+      fidelity: null,
     };
     const rows: CoverageRow[] = [
       {
@@ -182,6 +183,7 @@ describe('SbomCoverage', () => {
       staging_status: null,
       staging_last_deploy_at: null,
       staging_last_sbom_at: null,
+      fidelity: null,
     };
     const rows: CoverageRow[] = [
       { ...base, project_id: 'a', project_name: 'Alpha', status: 'ok' },
@@ -200,6 +202,28 @@ describe('SbomCoverage', () => {
     expect(screen.getByText('missing')).toBeInTheDocument();
     expect(screen.getByText('never')).toBeInTheDocument();
     expect(screen.getByText('renamed to org/new')).toBeInTheDocument();
+  });
+
+  it('renders the fidelity column', async () => {
+    const base = {
+      github_repo: 'org/repo',
+      repo_renamed_to: null,
+      last_deploy_at: null,
+      last_sbom_at: null,
+      status: 'ok' as const,
+      staging_status: null,
+      staging_last_deploy_at: null,
+      staging_last_sbom_at: null,
+      fidelity: null,
+    };
+    const rows: CoverageRow[] = [
+      { ...base, project_id: 'a', project_name: 'Alpha', fidelity: 'approximated' },
+      { ...base, project_id: 'b', project_name: 'Beta', fidelity: null },
+    ];
+    server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
+    renderWithProviders(<SbomCoverage />, '/sbom/coverage');
+    expect(await screen.findByRole('columnheader', { name: 'Fidelity' })).toBeInTheDocument();
+    expect(screen.getByText('Approximated')).toBeInTheDocument();
   });
 });
 

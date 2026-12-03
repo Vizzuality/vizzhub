@@ -2,6 +2,9 @@ export type SbomFormat = 'cyclonedx' | 'spdx';
 export type CoverageStatus = 'ok' | 'missing' | 'never';
 export type EnvironmentKind = 'production' | 'staging';
 export type HitSource = 'image' | 'platform';
+export type Fidelity = 'exact' | 'rebuilt' | 'approximated';
+export type EnvironmentTarget = 'production' | 'staging' | 'ignored';
+export type EnvironmentMode = 'action' | 'collector';
 
 export interface SearchHit {
   project_id: string;
@@ -44,6 +47,7 @@ export interface DocumentSummary {
   counts_by_type: Record<string, number>;
   licenses: Record<string, unknown>[];
   is_current: boolean;
+  fidelity: Fidelity;
 }
 
 export interface SbomComponent {
@@ -80,6 +84,7 @@ export interface CoverageRow {
   staging_status: CoverageStatus | null;
   staging_last_deploy_at: string | null;
   staging_last_sbom_at: string | null;
+  fidelity: Fidelity | null;
 }
 
 export interface PlatformService {
@@ -98,4 +103,35 @@ export interface PlatformServiceInput {
   version: string | null;
   provider: string | null;
   notes: string | null;
+}
+
+export interface EnvironmentName {
+  id: string;
+  name: string;
+  target: EnvironmentTarget | null;
+  mode: EnvironmentMode;
+  deploy_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface EnvironmentMappingInput {
+  target: EnvironmentTarget | null;
+  mode: EnvironmentMode;
+}
+
+export interface CollectorComponent {
+  id: string;
+  name: string;
+  context: string;
+  dockerfile: string;
+  target: string | null;
+  source: string;
+}
+
+export interface CollectorComponentInput {
+  name: string;
+  context: string;
+  dockerfile: string;
+  target: string | null;
 }

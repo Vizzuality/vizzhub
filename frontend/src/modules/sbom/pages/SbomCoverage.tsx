@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
+import { FidelityStatus } from '../components/FidelityStatus';
 import { useSbomCoverage } from '../hooks/useSbom';
 import type { CoverageStatus } from '../types/sbom';
 
@@ -46,6 +47,7 @@ export default function SbomCoverage(): JSX.Element {
             <th className="px-3 py-2 font-medium">Last deploy</th>
             <th className="px-3 py-2 font-medium">Last SBOM</th>
             <th className="px-3 py-2 font-medium">Status</th>
+            <th className="px-3 py-2 font-medium">Fidelity</th>
             <th className="px-3 py-2 font-medium">Staging</th>
           </tr>
         </thead>
@@ -77,6 +79,13 @@ export default function SbomCoverage(): JSX.Element {
                   <StatusDot status={row.status} />
                 </td>
                 <td className="px-3 py-2">
+                  {row.fidelity ? (
+                    <FidelityStatus fidelity={row.fidelity} />
+                  ) : (
+                    <span className="text-muted-foreground">-</span>
+                  )}
+                </td>
+                <td className="px-3 py-2">
                   {row.staging_status ? (
                     <StatusDot status={row.staging_status} />
                   ) : (
@@ -90,7 +99,7 @@ export default function SbomCoverage(): JSX.Element {
           })}
           {data.length === 0 && (
             <tr>
-              <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+              <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
                 No live projects in scope
               </td>
             </tr>
