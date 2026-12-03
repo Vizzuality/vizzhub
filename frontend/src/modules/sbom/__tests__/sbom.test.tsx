@@ -30,6 +30,7 @@ function hit(overrides: Partial<SearchHit> = {}): SearchHit {
     environment_kind: 'production',
     source: 'image',
     version_known: true,
+    fidelity: 'exact',
     ...overrides,
   };
 }
@@ -69,6 +70,21 @@ describe('SbomSearch', () => {
     await user.type(input, 'x');
     expect(input).toHaveFocus();
     expect(screen.getByText('Alpha')).toBeInTheDocument();
+  });
+
+  it('shows the fidelity of image hits', async () => {
+    server.use(
+      http.get('/api/sbom/search', () =>
+        HttpResponse.json({
+          items: [hit({ fidelity: 'rebuilt' })],
+          total: 1,
+          truncated: false,
+        }),
+      ),
+    );
+    renderWithProviders(<SbomSearch />, '/sbom?q=lodash');
+    expect(await screen.findByRole('columnheader', { name: 'Fidelity' })).toBeInTheDocument();
+    expect(await screen.findByText('Rebuilt')).toBeInTheDocument();
   });
 
   it('shows a notice when results are truncated', async () => {
@@ -223,7 +239,54 @@ describe('SbomCoverage', () => {
     server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
     renderWithProviders(<SbomCoverage />, '/sbom/coverage');
     expect(await screen.findByRole('columnheader', { name: 'Fidelity' })).toBeInTheDocument();
-    expect(screen.getByText('Approximated')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Approximated' })).toBeInTheDocument();
+  });
+});
+
+describe('SbomCoverage fidelity filter', () => {
+  const base = {
+    github_repo: 'org/repo',
+    repo_renamed_to: null,
+    last_deploy_at: null,
+    last_sbom_at: null,
+    status: 'ok' as const,
+    staging_status: null,
+    staging_last_deploy_at: null,
+    staging_last_sbom_at: null,
+  };
+  const rows: CoverageRow[] = [
+    { ...base, project_id: 'a', project_name: 'Alpha', fidelity: 'exact' },
+    { ...base, project_id: 'b', project_name: 'Beta', fidelity: 'rebuilt' },
+    { ...base, project_id: 'c', project_name: 'Gamma', fidelity: null },
+  ];
+
+  it('filters rows by fidelity and writes the choice to the URL', async () => {
+    server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
+    function Probe(): JSX.Element {
+      return <output data-testid="search">{useLocation().search}</output>;
+    }
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <SbomCoverage />
+        <Probe />
+      </>,
+      '/sbom/coverage',
+    );
+    expect(await screen.findByText('Gamma')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Fidelity'), 'rebuilt');
+    await waitFor(() => expect(screen.queryByText('Alpha')).not.toBeInTheDocument());
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(screen.queryByText('Gamma')).not.toBeInTheDocument();
+    expect(screen.getByTestId('search')).toHaveTextContent('fidelity=rebuilt');
+  });
+
+  it('reads the filter from the URL', async () => {
+    server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
+    renderWithProviders(<SbomCoverage />, '/sbom/coverage?fidelity=exact');
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Fidelity')).toHaveValue('exact');
   });
 });
 

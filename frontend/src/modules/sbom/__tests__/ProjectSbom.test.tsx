@@ -527,6 +527,41 @@ describe('CollectorComponentsSection', () => {
   });
 });
 
+describe('CollectorComponentsSection dialogs', () => {
+  it('clears a previous delete error when the dialog opens again', async () => {
+    useDefaults();
+    useEnvironments(
+      [env({ mode: 'collector' })],
+      [{ id: 'c1', name: 'api', context: '.', dockerfile: 'Dockerfile', target: null, source: 'manual' }],
+    );
+    server.use(
+      http.delete('/api/sbom/collector-components/c1', () =>
+        HttpResponse.json({ detail: 'nope' }, { status: 500 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Delete api/ }));
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Could not delete the component')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: /Delete api/ }));
+    expect(screen.queryByText('Could not delete the component')).not.toBeInTheDocument();
+  });
+
+  it('limits name and target to 64 characters and paths to 255', async () => {
+    useDefaults();
+    useEnvironments([env({ mode: 'collector' })]);
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Add component/ }));
+    expect(screen.getByLabelText('Name')).toHaveAttribute('maxLength', '64');
+    expect(screen.getByLabelText('Build target')).toHaveAttribute('maxLength', '64');
+    expect(screen.getByLabelText('Context')).toHaveAttribute('maxLength', '255');
+    expect(screen.getByLabelText('Dockerfile')).toHaveAttribute('maxLength', '255');
+  });
+});
+
 describe('SbomSearch URL sync', () => {
   it('follows the URL when it changes outside the input', async () => {
     server.use(

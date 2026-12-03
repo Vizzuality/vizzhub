@@ -106,7 +106,10 @@ export function CollectorComponentsSection({ projectId }: Props): JSX.Element | 
                         size="icon"
                         variant="ghost"
                         aria-label={`Delete ${c.name}`}
-                        onClick={() => setDeleteTarget(c)}
+                        onClick={() => {
+                          remove.reset();
+                          setDeleteTarget(c);
+                        }}
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>

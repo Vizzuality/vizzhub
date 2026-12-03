@@ -4,6 +4,7 @@ import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { useUrlState } from '@/shared/hooks/useUrlState';
+import { FidelityStatus } from '../components/FidelityStatus';
 import { formatDate, shortSha } from '../components/sbomFormat';
 import { useDebouncedField } from '../hooks/useDebouncedField';
 import { MIN_SEARCH_LENGTH, useSbomSearch } from '../hooks/useSbom';
@@ -66,6 +67,7 @@ function HitRow({ hit }: Readonly<{ hit: SearchHit }>): JSX.Element {
       <td className="px-3 py-2 font-mono tabular-nums">
         {isPlatform ? '-' : shortSha(hit.commit_sha)}
       </td>
+      <td className="px-3 py-2">{isPlatform ? '-' : <FidelityStatus fidelity={hit.fidelity} />}</td>
       <td className="px-3 py-2 font-mono tabular-nums">{formatDate(hit.received_at)}</td>
     </tr>
   );
@@ -136,6 +138,7 @@ export default function SbomSearch(): JSX.Element {
                   <th className="px-3 py-2 font-medium">Package</th>
                   <th className="px-3 py-2 font-medium">Version</th>
                   <th className="px-3 py-2 font-medium">Commit</th>
+                  <th className="px-3 py-2 font-medium">Fidelity</th>
                   <th className="px-3 py-2 font-medium">Deployed</th>
                 </tr>
               </thead>
@@ -145,7 +148,7 @@ export default function SbomSearch(): JSX.Element {
                 ))}
                 {data.items.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                    <td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">
                       No matching packages
                     </td>
                   </tr>

@@ -67,7 +67,7 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
             <Input
               id="collector-name"
               required
-              maxLength={255}
+              maxLength={64}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -98,7 +98,7 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
             <Label htmlFor="collector-target">Build target</Label>
             <Input
               id="collector-target"
-              maxLength={100}
+              maxLength={64}
               className="font-mono"
               value={target}
               onChange={(e) => setTarget(e.target.value)}

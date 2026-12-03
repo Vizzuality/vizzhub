@@ -23,6 +23,7 @@ export interface SearchHit {
   environment_kind: EnvironmentKind;
   source: HitSource;
   version_known: boolean;
+  fidelity: Fidelity;
 }
 
 export interface SearchResult {
