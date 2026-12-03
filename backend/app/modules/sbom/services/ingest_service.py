@@ -30,6 +30,7 @@ logger = structlog.get_logger()
 MAX_COMPRESSED_BYTES = 10 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_LENGTH = 512
+MAX_COMPONENTS = 100_000
 # 7 bound columns per component row; asyncpg caps a statement at 32767 params.
 COMPONENT_BATCH_SIZE = 1000
 
@@ -151,21 +152,29 @@ async def read_gzip_body(chunks: AsyncIterator[bytes], content_length: str | Non
     return SbomBody(gz_bytes=bytes(compressed), json_bytes=bytes(inflated))
 
 
-def parse_body(body: SbomBody) -> ParsedBom:
+def _parse_body_sync(body: SbomBody) -> ParsedBom:
     try:
         data = json.loads(body.json_bytes)
     except (ValueError, RecursionError):
         raise IngestRejectedError(400, "invalid_json") from None
     try:
-        return parse_cyclonedx(data)
+        parsed = parse_cyclonedx(data)
     except InvalidSbomError:
         raise IngestRejectedError(400, "invalid_cyclonedx") from None
+    if len(parsed.components) > MAX_COMPONENTS:
+        raise IngestRejectedError(413, "too_many_components")
+    return parsed
 
 
-async def _existing(
+async def parse_body(body: SbomBody) -> ParsedBom:
+    # Up to 32 MB of JSON: parse off the event loop.
+    return await asyncio.to_thread(_parse_body_sync, body)
+
+
+async def _existing_document_id(
     db: AsyncSession, claims: OidcClaims, headers: SbomHeaders, environment: str
-) -> IngestOutcome | None:
-    document_id = (
+) -> UUID | None:
+    return (
         await db.execute(
             select(SbomDocumentDB.id).where(
                 SbomDocumentDB.repository_id == claims.repository_id,
@@ -176,16 +185,6 @@ async def _existing(
             )
         )
     ).scalar_one_or_none()
-    if document_id is None:
-        return None
-    project_ids = (
-        await db.execute(
-            select(SbomDocumentProjectDB.project_id)
-            .where(SbomDocumentProjectDB.document_id == document_id)
-            .order_by(SbomDocumentProjectDB.project_id)
-        )
-    ).scalars()
-    return IngestOutcome(document_id=document_id, duplicate=True, project_ids=list(project_ids))
 
 
 async def _insert_components(db: AsyncSession, document_id: UUID, parsed: ParsedBom) -> None:
@@ -211,6 +210,7 @@ async def _mark_current(
     same_slot = select(SbomDocumentDB.id).where(
         SbomDocumentDB.component == component,
         SbomDocumentDB.environment == environment,
+        SbomDocumentDB.id != document_id,
     )
     await db.execute(
         update(SbomDocumentProjectDB)
@@ -221,7 +221,56 @@ async def _mark_current(
         )
         .values(is_current=False)
     )
-    db.add(SbomDocumentProjectDB(document_id=document_id, project_id=project_id, is_current=True))
+    await db.execute(
+        pg_insert(SbomDocumentProjectDB)
+        .values(document_id=document_id, project_id=project_id, is_current=True)
+        .on_conflict_do_update(
+            index_elements=["document_id", "project_id"], set_={"is_current": True}
+        )
+    )
+
+
+async def _duplicate(
+    db: AsyncSession,
+    document_id: UUID,
+    project_ids: list[UUID],
+    headers: SbomHeaders,
+    environment: str,
+) -> IngestOutcome:
+    """Re-run of a known deploy: make it current again where it no longer is.
+
+    A rollback to an earlier build re-sends that build's SBOM; it must become
+    current again. A retry of the latest deploy changes nothing.
+    """
+    links = dict(
+        (
+            await db.execute(
+                select(SbomDocumentProjectDB.project_id, SbomDocumentProjectDB.is_current).where(
+                    SbomDocumentProjectDB.document_id == document_id
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    restored = [pid for pid in project_ids if links.get(pid) is not True]
+    for project_id in restored:
+        await _mark_current(db, document_id, project_id, headers.component, environment)
+    if restored:
+        logger.info(
+            "sbom_received",
+            duplicate=True,
+            document_id=str(document_id),
+            component=headers.component,
+            environment=environment,
+            digest=headers.digest,
+            restored_project_ids=[str(p) for p in restored],
+        )
+    return IngestOutcome(
+        document_id=document_id,
+        duplicate=True,
+        project_ids=sorted(set(links) | set(project_ids)),
+    )
 
 
 async def ingest(
@@ -239,9 +288,10 @@ async def ingest(
     if not resolved.projects:
         raise IngestRejectedError(404, "unknown_repository")
 
-    existing = await _existing(db, claims, headers, environment)
-    if existing is not None:
-        return existing
+    project_ids = sorted(p.id for p in resolved.projects)
+    existing_id = await _existing_document_id(db, claims, headers, environment)
+    if existing_id is not None:
+        return await _duplicate(db, existing_id, project_ids, headers, environment)
 
     document_id = uuid4()
     storage_key = storage.sbom_storage_key(claims.repository_id, document_id)
@@ -272,13 +322,12 @@ async def ingest(
     )
     if inserted.scalar_one_or_none() is None:
         # A concurrent upload of the same deploy won the race.
-        raced = await _existing(db, claims, headers, environment)
-        if raced is None:
+        raced_id = await _existing_document_id(db, claims, headers, environment)
+        if raced_id is None:
             raise RuntimeError("sbom_document conflict without a matching row")
-        return raced
+        return await _duplicate(db, raced_id, project_ids, headers, environment)
 
     await _insert_components(db, document_id, parsed)
-    project_ids = sorted(p.id for p in resolved.projects)
     for project_id in project_ids:
         await _mark_current(db, document_id, project_id, headers.component, environment)
     await db.flush()

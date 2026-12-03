@@ -48,7 +48,7 @@ async def _verify(request: Request) -> OidcClaims:
         403: {"description": "Owner not allowed or non-production environment"},
         404: {"description": "Repository has no live project"},
         409: {"description": "Repository name pinned to another repository id"},
-        413: {"description": "Compressed or decompressed body over the size limit"},
+        413: {"description": "Body, decompressed body or component count over the limit"},
         429: {"description": "Rate limit exceeded"},
         503: {"description": "GitHub signing keys unavailable"},
     },
@@ -68,7 +68,7 @@ async def ingest_sbom(request: Request, response: Response, db: DBSession) -> In
         body = await ingest_service.read_gzip_body(
             request.stream(), request.headers.get("content-length")
         )
-        parsed = ingest_service.parse_body(body)
+        parsed = await ingest_service.parse_body(body)
         outcome = await ingest_service.ingest(db, claims, environment, headers, body, parsed)
     except IngestRejectedError as exc:
         logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code, **context)

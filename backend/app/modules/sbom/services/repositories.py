@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import structlog
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB
@@ -56,23 +57,35 @@ async def resolve_repository(
     if holder.scalar_one_or_none() is not None:
         raise RepositoryMismatchError(full_name)
 
-    repo = await db.get(SbomRepositoryDB, repository_id)
+    # Parallel first uploads (matrix deploys) race to register the repository.
+    await db.execute(
+        pg_insert(SbomRepositoryDB)
+        .values(repository_id=repository_id, full_name=full_name)
+        .on_conflict_do_nothing(index_elements=["repository_id"])
+    )
+    # Row lock held until commit: serializes ingestion per repository, so the
+    # idempotency check and the current-SBOM swap of concurrent deploys never
+    # interleave.
+    repo = (
+        await db.execute(
+            select(SbomRepositoryDB)
+            .where(SbomRepositoryDB.repository_id == repository_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     renamed_from: str | None = None
-    if repo is None:
-        repo = SbomRepositoryDB(repository_id=repository_id, full_name=full_name)
-        db.add(repo)
-    else:
-        if repo.full_name.lower() != full_name.lower():
-            renamed_from = repo.full_name
-            repo.previous_full_name = repo.full_name
-            repo.full_name = full_name
-            logger.info(
-                "sbom_repository_renamed",
-                repository_id=repository_id,
-                previous_full_name=renamed_from,
-                full_name=full_name,
-            )
-        repo.last_seen_at = func.now()
+    if repo.full_name.lower() != full_name.lower():
+        renamed_from = repo.full_name
+        repo.previous_full_name = repo.full_name
+        repo.full_name = full_name
+        logger.info(
+            "sbom_repository_renamed",
+            repository_id=repository_id,
+            previous_full_name=renamed_from,
+            full_name=full_name,
+        )
+    repo.last_seen_at = func.now()
     await db.flush()
 
     names = {full_name.lower()}

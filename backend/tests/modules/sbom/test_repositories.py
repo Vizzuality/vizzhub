@@ -1,6 +1,7 @@
 """Tests for repository identity pinning and project resolution."""
 
 import pytest
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB, ProjectStatus
@@ -67,3 +68,26 @@ async def test_github_repo_match_is_case_insensitive(
     project = await _project(db_session, "SBR5", "Acme/Case")
     resolved = await resolve_repository(db_session, 1005, "acme/case")
     assert [p.id for p in resolved.projects] == [project.id]
+
+
+@pytest.mark.asyncio
+async def test_resolve_repository_insert_is_conflict_safe(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    project = await _project(db_session, "SBR6", "acme/matrix")
+    # Row registered by "another transaction" (a parallel matrix job) first.
+    await db_session.execute(
+        text(
+            "INSERT INTO sbom_repositories (repository_id, full_name) VALUES (1006, 'acme/matrix')"
+        )
+    )
+    resolved = await resolve_repository(db_session, 1006, "acme/matrix")
+
+    assert [p.id for p in resolved.projects] == [project.id]
+    assert resolved.renamed_from is None
+    count = await db_session.execute(
+        select(func.count())
+        .select_from(SbomRepositoryDB)
+        .where(SbomRepositoryDB.repository_id == 1006)
+    )
+    assert count.scalar_one() == 1

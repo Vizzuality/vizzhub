@@ -200,6 +200,71 @@ async def test_ingest_is_idempotent(
     assert await _count(db_session, SbomDocumentDB) == 1
     assert await _count(db_session, SbomComponentDB) == 11
     assert len(env.puts) == 1
+    assert await _links(db_session, project.id) == {UUID(first.json()["document_id"]): True}
+    assert not [kw for event, kw in env.events if kw.get("duplicate")]
+
+
+@pytest.mark.asyncio
+async def test_redeploy_of_previous_build_restores_current(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    project = await _project(db_session, "SBI20")
+    v1 = UUID((await _post(client)).json()["document_id"])
+    env.claims = _claims(sha="d" * 40)
+    v2 = UUID((await _post(client, **{"X-Sbom-Digest": DIGEST_B})).json()["document_id"])
+    assert await _links(db_session, project.id) == {v1: False, v2: True}
+
+    env.claims = _claims()
+    rollback = await _post(client)
+
+    assert rollback.status_code == 200, rollback.text
+    assert rollback.json() == {
+        "document_id": str(v1),
+        "duplicate": True,
+        "project_ids": [str(project.id)],
+    }
+    assert await _links(db_session, project.id) == {v1: True, v2: False}
+    assert await _count(db_session, SbomDocumentDB) == 2
+    assert len(env.puts) == 2
+
+
+@pytest.mark.asyncio
+async def test_duplicate_links_newly_live_project(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    first = await _project(db_session, "SBI21")
+    document_id = UUID((await _post(client)).json()["document_id"])
+    first.status = ProjectStatus.FINISHED.value
+    second = await _project(db_session, "SBI22")
+
+    response = await _post(client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["duplicate"] is True
+    assert sorted(response.json()["project_ids"]) == sorted([str(first.id), str(second.id)])
+    assert await _links(db_session, first.id) == {document_id: True}
+    assert await _links(db_session, second.id) == {document_id: True}
+    assert await _count(db_session, SbomDocumentDB) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_too_many_components(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    default_program: str,
+    env: _Recorder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _project(db_session, "SBI23")
+    monkeypatch.setattr(ingest_service, "MAX_COMPONENTS", 10)
+
+    response = await _post(client)
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "too_many_components"
+    assert env.reasons() == ["too_many_components"]
+    assert await _count(db_session, SbomDocumentDB) == 0
+    assert env.puts == {}
 
 
 @pytest.mark.asyncio
