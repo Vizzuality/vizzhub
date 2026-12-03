@@ -112,6 +112,36 @@ async def test_webhook_records_staging_deploy(
 
 
 @pytest.mark.asyncio
+async def test_github_actions_environment_is_case_insensitive(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    deployment = {
+        "id": 780,
+        "environment": "Production",
+        "sha": "a" * 40,
+        "creator": {"login": "github-actions[bot]"},
+    }
+    assert (await _post(client, _payload(deployment=deployment))).status_code == 202
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.environment == "production"
+
+
+@pytest.mark.asyncio
+async def test_other_integrations_keep_exact_environment(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    # Vercel's "Production" cannot upload an SBOM; tracking it would only raise alerts.
+    deployment = {
+        "id": 781,
+        "environment": "Production",
+        "sha": "a" * 40,
+        "creator": {"login": "vercel[bot]"},
+    }
+    assert (await _post(client, _payload(deployment=deployment))).status_code == 202
+    assert await _count(db_session) == 0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("environment", "state"),
     [("preview", "success"), ("production", "failure"), ("prod", "success")],

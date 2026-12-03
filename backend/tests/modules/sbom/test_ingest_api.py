@@ -196,6 +196,19 @@ async def test_ingest_stores_expected_components(
 
 
 @pytest.mark.asyncio
+async def test_ingest_normalizes_environment_case(
+    client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
+) -> None:
+    await _project(db_session, "SBI1C")
+    env.claims = _claims(environment="Production")
+    response = await _post(client)
+
+    assert response.status_code == 201, response.text
+    doc = await db_session.get(SbomDocumentDB, UUID(response.json()["document_id"]))
+    assert doc is not None and doc.environment == "production"
+
+
+@pytest.mark.asyncio
 async def test_ingest_is_idempotent(
     client: AsyncClient, db_session: AsyncSession, default_program: str, env: _Recorder
 ) -> None:
@@ -362,9 +375,7 @@ async def test_ingest_rejects_repo_without_live_project(
     assert env.reasons() == ["unknown_repository"]
 
 
-@pytest.mark.parametrize(
-    "environment", ["Staging", "Production", None, "prod", "preview", "staging-"]
-)
+@pytest.mark.parametrize("environment", [None, "prod", "preview", "staging-", "dev"])
 @pytest.mark.asyncio
 async def test_ingest_rejects_unsupported_environment(
     client: AsyncClient,

@@ -21,7 +21,7 @@ from app.modules.sbom.models import (
 )
 from app.modules.sbom.services import storage
 from app.modules.sbom.services.cyclonedx import InvalidSbomError, ParsedBom, parse_cyclonedx
-from app.modules.sbom.services.environments import classify_environment
+from app.modules.sbom.services.environments import classify_environment, normalize_environment
 from app.modules.sbom.services.oidc import OidcClaims
 from app.modules.sbom.services.repositories import RepositoryMismatchError, resolve_repository
 
@@ -77,7 +77,7 @@ class IngestOutcome:
 
 
 def check_environment(claims: OidcClaims) -> str:
-    environment = claims.environment
+    environment = normalize_environment(claims.environment) if claims.environment else None
     if environment is None or classify_environment(environment) is None:
         raise IngestRejectedError(403, "unsupported_environment")
     if len(environment) > _ENVIRONMENT_MAX:

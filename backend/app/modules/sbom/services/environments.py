@@ -12,8 +12,13 @@ ENVIRONMENT_KINDS: tuple[EnvironmentKind, ...] = ("production", "staging")
 _SUFFIXED = {kind: re.compile(rf"{kind}-[a-z0-9][a-z0-9-]*") for kind in ENVIRONMENT_KINDS}
 
 
+def normalize_environment(name: str) -> str:
+    """GitHub environment names are case-insensitive: `Production` is `production`."""
+    return name.strip().lower()
+
+
 def classify_environment(name: str | None) -> EnvironmentKind | None:
-    """Case-sensitive match of `<kind>` or `<kind>-<suffix>`; None for anything else."""
+    """Match of `<kind>` or `<kind>-<suffix>` on a normalized name; None for anything else."""
     if name is None:
         return None
     for kind in ENVIRONMENT_KINDS:

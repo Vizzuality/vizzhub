@@ -1185,7 +1185,7 @@ X-Sbom-Expected-Components: <optional, comma-separated components the run meant 
 
 No user session: the only credential is the workflow's OIDC token. Repository, owner, commit,
 ref, environment and run come from the verified token, never from headers. The owner must be in
-`SBOM_ALLOWED_OWNER_IDS`, the environment must be `production`, `staging` or `<kind>-<suffix>` (case-sensitive, suffix `[a-z0-9][a-z0-9-]*`), and the
+`SBOM_ALLOWED_OWNER_IDS`, the environment must be `production`, `staging` or `<kind>-<suffix>` (case-insensitive, stored lowercase; suffix `[a-z0-9][a-z0-9-]*`), and the
 repository must belong to a live project. Rate limited to 30 requests/minute.
 
 **Response:** `201 Created` (`200 OK` for a duplicate upload of the same deploy)
@@ -1207,7 +1207,7 @@ X-GitHub-Event: deployment_status
 ```
 
 Org-level webhook (created by OpenTofu). Records successful production and staging deploys of allowed owners
-(other environments are ignored) so the `check_sbom_coverage` job (every 15 minutes) can flag deploys
+(other environments are ignored; names from GitHub Actions deploys match case-insensitively, other integrations such as Vercel, Railway or Heroku only on the exact lowercase name) so the `check_sbom_coverage` job (every 15 minutes) can flag deploys
 without an SBOM. Missing-SBOM Slack alerts are sent for production deploys only. Returns `202`
 with `{"result": "recorded" | "ignored"}`, or `200` `{"result": "pong"}` for `ping`. Errors: `400`
 invalid JSON, `401` bad signature, `413` body too large, `503` secret not configured.

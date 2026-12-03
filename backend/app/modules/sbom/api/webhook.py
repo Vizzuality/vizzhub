@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.core.api.deps import DBSession
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.schemas import WebhookResult
-from app.modules.sbom.services.environments import classify_environment
+from app.modules.sbom.services.environments import classify_environment, normalize_environment
 
 logger = structlog.get_logger()
 
@@ -43,6 +43,9 @@ def _signature_matches(secret: str, raw_body: bytes, header: str | None) -> bool
     return header is not None and hmac.compare_digest(expected, header)
 
 
+GITHUB_ACTIONS_LOGIN = "github-actions[bot]"
+
+
 def _extract_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Return the deploy event columns, or None when the payload is not a tracked deploy."""
     deployment_status = payload.get("deployment_status") or {}
@@ -52,6 +55,12 @@ def _extract_deploy(payload: dict[str, Any]) -> dict[str, Any] | None:
     environment = deployment.get("environment") or deployment_status.get("environment")
     if deployment_status.get("state") != "success":
         return None
+    # Only GitHub Actions deploys can upload an SBOM, and their environment matches
+    # the OIDC claim case-insensitively. Other integrations (Vercel "Production",
+    # Railway, Heroku) stay exact so they are not tracked as deploys we cannot cover.
+    creator = ((deployment.get("creator") or {}).get("login") or "").lower()
+    if creator == GITHUB_ACTIONS_LOGIN and isinstance(environment, str):
+        environment = normalize_environment(environment)
     if classify_environment(environment) is None:
         return None
     if owner_id not in get_settings().sbom_allowed_owner_ids:
