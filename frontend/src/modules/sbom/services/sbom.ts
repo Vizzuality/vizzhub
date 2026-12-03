@@ -3,6 +3,8 @@ import type {
   ComponentFilters,
   CoverageRow,
   DocumentSummary,
+  PlatformService,
+  PlatformServiceInput,
   SbomComponent,
   SbomFormat,
   SbomPageResult,
@@ -10,9 +12,19 @@ import type {
 } from '../types/sbom';
 
 export const sbomApi = {
-  search: async (q: string, includeHistory: boolean, limit?: number): Promise<SearchResult> => {
+  search: async (
+    q: string,
+    includeHistory: boolean,
+    includeStaging = false,
+    limit?: number,
+  ): Promise<SearchResult> => {
     const response = await api.get<SearchResult>('/sbom/search', {
-      params: { q, include_history: includeHistory, ...(limit && { limit }) },
+      params: {
+        q,
+        include_history: includeHistory,
+        include_staging: includeStaging,
+        ...(limit && { limit }),
+      },
     });
     return response.data;
   },
@@ -57,5 +69,27 @@ export const sbomApi = {
       responseType: 'blob',
     });
     return response.data;
+  },
+
+  listPlatform: async (projectId: string): Promise<PlatformService[]> => {
+    const response = await api.get<PlatformService[]>(`/sbom/projects/${projectId}/platform`);
+    return response.data;
+  },
+
+  createPlatform: async (
+    projectId: string,
+    input: PlatformServiceInput,
+  ): Promise<PlatformService> => {
+    const response = await api.post<PlatformService>(`/sbom/projects/${projectId}/platform`, input);
+    return response.data;
+  },
+
+  updatePlatform: async (id: string, input: PlatformServiceInput): Promise<PlatformService> => {
+    const response = await api.patch<PlatformService>(`/sbom/platform/${id}`, input);
+    return response.data;
+  },
+
+  deletePlatform: async (id: string): Promise<void> => {
+    await api.delete(`/sbom/platform/${id}`);
   },
 };

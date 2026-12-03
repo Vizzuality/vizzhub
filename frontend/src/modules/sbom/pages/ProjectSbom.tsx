@@ -9,12 +9,13 @@ import { useDownload } from '@/core/hooks/useDownload';
 import { SbomSummaryCard } from '../components/SbomSummaryCard';
 import { SbomComponentsTable } from '../components/SbomComponentsTable';
 import { componentsUrlSchema } from '../components/componentsUrlSchema';
+import { PlatformServicesSection } from '../components/PlatformServicesSection';
 import { SbomPrintDocument } from '../components/SbomPrintDocument';
 import type { PrintableDocument } from '../components/SbomPrintDocument';
 import { documentLabel, formatDate, shortSha } from '../components/sbomFormat';
 import { useProjectSbom, useSbomHistory } from '../hooks/useSbom';
 import { sbomApi } from '../services/sbom';
-import type { DocumentSummary, SbomComponent, SbomFormat } from '../types/sbom';
+import type { DocumentSummary, PlatformService, SbomComponent, SbomFormat } from '../types/sbom';
 
 const PRINT_STYLE_ID = 'sbom-print-style';
 const PRINT_PAGE_SIZE = 200;
@@ -44,7 +45,10 @@ async function fetchAllComponents(documentId: string): Promise<SbomComponent[]> 
   const all: SbomComponent[] = [];
   let page = 1;
   for (;;) {
-    const result = await sbomApi.listComponents(documentId, { page, page_size: PRINT_PAGE_SIZE });
+    const result = await sbomApi.listComponents(documentId, {
+      page,
+      page_size: PRINT_PAGE_SIZE,
+    });
     all.push(...result.items);
     if (result.items.length === 0 || all.length >= result.total) return all;
     page += 1;
@@ -86,13 +90,31 @@ function ExportControls({
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" disabled={isDownloading} onClick={() => downloadSelected('cyclonedx')}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={isDownloading}
+        onClick={() => downloadSelected('cyclonedx')}
+      >
         <Download className="w-4 h-4" /> CycloneDX
       </Button>
-      <Button type="button" size="sm" variant="outline" disabled={isDownloading} onClick={() => downloadSelected('spdx')}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={isDownloading}
+        onClick={() => downloadSelected('spdx')}
+      >
         <Download className="w-4 h-4" /> SPDX
       </Button>
-      <Button type="button" size="sm" variant="outline" disabled={isDownloading} onClick={downloadAll}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={isDownloading}
+        onClick={downloadAll}
+      >
         <Download className="w-4 h-4" /> All images (.zip)
       </Button>
       <Button type="button" size="sm" disabled={pdfBusy} onClick={onPdf}>
@@ -107,11 +129,36 @@ function ExportControls({
   );
 }
 
+function StagingDocuments({ docs }: Readonly<{ docs: DocumentSummary[] }>): JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  if (docs.length === 0) return null;
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="rounded-lg border bg-card"
+    >
+      <summary className="cursor-pointer px-4 py-2 text-sm font-medium">
+        Staging ({docs.length})
+      </summary>
+      <div className="grid gap-4 p-4 lg:grid-cols-2">
+        {docs.map((d) => (
+          <SbomSummaryCard key={d.id} doc={d} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function HistoryList({ projectId }: Readonly<{ projectId: string }>): JSX.Element {
   const { data, isError } = useSbomHistory(projectId);
   const [open, setOpen] = useState(false);
   return (
-    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border bg-card">
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="rounded-lg border bg-card"
+    >
       <summary className="cursor-pointer px-4 py-2 text-sm font-medium">
         History{data ? ` (${data.length})` : ''}
       </summary>
@@ -139,7 +186,10 @@ export default function ProjectSbom(): JSX.Element {
   const canExport = usePermission(Action.SBOM_EXPORT);
   const { data: docs, isLoading, isError } = useProjectSbom(projectId);
   const { state, setState } = useUrlState(componentsUrlSchema);
-  const [printable, setPrintable] = useState<PrintableDocument[] | null>(null);
+  const [printable, setPrintable] = useState<{
+    documents: PrintableDocument[];
+    services: PlatformService[];
+  } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [printError, setPrintError] = useState(false);
 
@@ -148,20 +198,29 @@ export default function ProjectSbom(): JSX.Element {
     printCurrentPage();
   }, [printable]);
 
-  const preparePdf = useCallback(async (list: DocumentSummary[]): Promise<void> => {
-    setPreparing(true);
-    setPrintError(false);
-    try {
-      const loaded = await Promise.all(
-        list.map(async (doc) => ({ doc, components: await fetchAllComponents(doc.id) })),
-      );
-      setPrintable(loaded);
-    } catch {
-      setPrintError(true);
-    } finally {
-      setPreparing(false);
-    }
-  }, []);
+  const preparePdf = useCallback(
+    async (list: DocumentSummary[]): Promise<void> => {
+      setPreparing(true);
+      setPrintError(false);
+      try {
+        const [documents, services] = await Promise.all([
+          Promise.all(
+            list.map(async (doc) => ({
+              doc,
+              components: await fetchAllComponents(doc.id),
+            })),
+          ),
+          sbomApi.listPlatform(projectId),
+        ]);
+        setPrintable({ documents, services });
+      } catch {
+        setPrintError(true);
+      } finally {
+        setPreparing(false);
+      }
+    },
+    [projectId],
+  );
 
   if (isLoading) return <LoadingSpinner />;
   if (isError) {
@@ -173,12 +232,17 @@ export default function ProjectSbom(): JSX.Element {
   }
   if (!docs || docs.length === 0) {
     return (
-      <p className="text-muted-foreground text-sm py-8 text-center">
-        No SBOM yet. SBOMs arrive with production deploys.
-      </p>
+      <div className="space-y-6">
+        <p className="text-muted-foreground text-sm py-8 text-center">
+          No SBOM yet. SBOMs arrive with production deploys.
+        </p>
+        <PlatformServicesSection projectId={projectId} />
+      </div>
     );
   }
 
+  const productionDocs = docs.filter((d) => d.environment_kind === 'production');
+  const stagingDocs = docs.filter((d) => d.environment_kind === 'staging');
   const selected = docs.find((d) => d.id === state.doc) ?? docs[0];
 
   return (
@@ -195,7 +259,7 @@ export default function ProjectSbom(): JSX.Element {
             projectCode={project.code}
             selected={selected}
             pdfBusy={preparing}
-            onPdf={() => void preparePdf(docs)}
+            onPdf={() => void preparePdf(productionDocs)}
           />
         )}
       </div>
@@ -205,11 +269,17 @@ export default function ProjectSbom(): JSX.Element {
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {docs.map((d) => (
-          <SbomSummaryCard key={d.id} doc={d} />
-        ))}
-      </div>
+      <h2 className="text-base font-semibold">Production</h2>
+      {productionDocs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No production SBOM yet.</p>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {productionDocs.map((d) => (
+            <SbomSummaryCard key={d.id} doc={d} />
+          ))}
+        </div>
+      )}
+      <StagingDocuments docs={stagingDocs} />
 
       <div className="space-y-3">
         <div className="flex items-center gap-3">
@@ -232,6 +302,8 @@ export default function ProjectSbom(): JSX.Element {
         <SbomComponentsTable documentId={selected.id} />
       </div>
 
+      <PlatformServicesSection projectId={projectId} />
+
       <HistoryList projectId={projectId} />
 
       {canExport && printable && (
@@ -240,7 +312,8 @@ export default function ProjectSbom(): JSX.Element {
           projectCode={project.code}
           clientName={project.client_name}
           generatedOn={new Date().toISOString().slice(0, 10)}
-          documents={printable}
+          documents={printable.documents}
+          services={printable.services}
         />
       )}
     </div>

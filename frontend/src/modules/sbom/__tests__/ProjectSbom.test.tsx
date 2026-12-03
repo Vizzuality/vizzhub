@@ -10,13 +10,14 @@ import { ProjectProvider } from '@/core/contexts/ProjectContext';
 import ProjectSbom from '../pages/ProjectSbom';
 import SbomSearch from '../pages/SbomSearch';
 import type { Project } from '@/core/types/project';
-import type { DocumentSummary, SbomComponent } from '../types/sbom';
+import type { DocumentSummary, PlatformService, SbomComponent } from '../types/sbom';
 
 function doc(overrides: Partial<DocumentSummary> = {}): DocumentSummary {
   return {
     id: 'd1',
     component: 'api',
     environment: 'production',
+    environment_kind: 'production',
     image: 'ghcr.io/org/api',
     digest: 'sha256:abc123',
     commit_sha: 'abcdef1234567',
@@ -33,8 +34,20 @@ function doc(overrides: Partial<DocumentSummary> = {}): DocumentSummary {
 }
 
 const components: SbomComponent[] = [
-  { name: 'lodash', version: '4.17.21', type: 'npm', purl: null, licenses: ['MIT'] },
-  { name: 'requests', version: '2.0.0', type: 'pypi', purl: null, licenses: ['MIT'] },
+  {
+    name: 'lodash',
+    version: '4.17.21',
+    type: 'npm',
+    purl: null,
+    licenses: ['MIT'],
+  },
+  {
+    name: 'requests',
+    version: '2.0.0',
+    type: 'pypi',
+    purl: null,
+    licenses: ['MIT'],
+  },
 ];
 
 const project = {
@@ -52,7 +65,9 @@ function LocationProbe(): JSX.Element {
 }
 
 function renderPage(permissions: string[], p: Project = project, path = '/projects/p1/sbom'): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <AuthContext.Provider value={{ permissions } as never}>
@@ -67,12 +82,32 @@ function renderPage(permissions: string[], p: Project = project, path = '/projec
   );
 }
 
-function useDefaults(docs: DocumentSummary[] = [doc()]): void {
+function service(overrides: Partial<PlatformService> = {}): PlatformService {
+  return {
+    id: 's1',
+    project_id: 'p1',
+    name: 'PostgreSQL',
+    version: '16.2',
+    provider: 'AWS RDS',
+    notes: null,
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function useDefaults(docs: DocumentSummary[] = [doc()], services: PlatformService[] = []): void {
   server.use(
+    http.get('/api/sbom/projects/p1/platform', () => HttpResponse.json(services)),
     http.get('/api/sbom/projects/p1', () => HttpResponse.json(docs)),
     http.get('/api/sbom/projects/p1/history', () => HttpResponse.json(docs)),
     http.get('/api/sbom/documents/:id/components', () =>
-      HttpResponse.json({ items: components, total: 2, page: 1, page_size: 50 }),
+      HttpResponse.json({
+        items: components,
+        total: 2,
+        page: 1,
+        page_size: 50,
+      }),
     ),
   );
 }
@@ -101,7 +136,9 @@ describe('ProjectSbom', () => {
 
   it('shows error, not empty state, when project SBOM fails to load', async () => {
     server.use(
-      http.get('/api/sbom/projects/p1', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })),
+      http.get('/api/sbom/projects/p1', () =>
+        HttpResponse.json({ detail: 'boom' }, { status: 500 }),
+      ),
     );
     renderPage(['sbom:view']);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load SBOM');
@@ -156,7 +193,12 @@ describe('ProjectSbom', () => {
         if (url.searchParams.get('page_size') === '200') pages.push(page);
         const all = [...components, { ...components[0], name: 'third' }];
         const items = pageSize === 200 ? all.slice((page - 1) * 2, page * 2) : all;
-        return HttpResponse.json({ items, total: 3, page, page_size: pageSize === 200 ? 2 : 50 });
+        return HttpResponse.json({
+          items,
+          total: 3,
+          page,
+          page_size: pageSize === 200 ? 2 : 50,
+        });
       }),
     );
     const print = vi.spyOn(globalThis, 'print').mockImplementation(() => {});
@@ -168,6 +210,112 @@ describe('ProjectSbom', () => {
     const printed = document.querySelector('[data-sbom-document]') as HTMLElement;
     expect(within(printed).getByText('third')).toBeInTheDocument();
     expect(within(printed).getByText(/Acme/)).toBeInTheDocument();
+  });
+});
+
+describe('ProjectSbom staging and platform', () => {
+  const staging = doc({
+    id: 'd2',
+    component: 'api-stg',
+    environment: 'staging',
+    environment_kind: 'staging',
+  });
+
+  it('groups documents as Production then a collapsed Staging section', async () => {
+    useDefaults([doc(), staging]);
+    const user = userEvent.setup();
+    renderPage(['sbom:view']);
+    expect(await screen.findByRole('heading', { name: 'api' })).toBeVisible();
+    expect(screen.getByText(/^Production/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'api-stg' })).not.toBeVisible();
+    await user.click(screen.getByText(/^Staging/));
+    expect(screen.getByRole('heading', { name: 'api-stg' })).toBeVisible();
+  });
+
+  it('hides platform write controls without sbom:manage', async () => {
+    useDefaults([doc()], [service()]);
+    renderPage(['sbom:view']);
+    expect(await screen.findByText('PostgreSQL')).toBeInTheDocument();
+    expect(screen.getByText('AWS RDS')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add service/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit PostgreSQL/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete PostgreSQL/ })).not.toBeInTheDocument();
+  });
+
+  it('adds a service and shows the duplicate detail inline on 409', async () => {
+    useDefaults([doc()], []);
+    let body: unknown = null;
+    server.use(
+      http.post('/api/sbom/projects/p1/platform', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(
+          { detail: 'Platform service already declared for this project' },
+          { status: 409 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Add service/ }));
+    await user.type(screen.getByLabelText('Name'), 'Redis');
+    await user.type(screen.getByLabelText('Version'), '7.2');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already declared');
+    expect(body).toEqual({
+      name: 'Redis',
+      version: '7.2',
+      provider: null,
+      notes: null,
+    });
+  });
+
+  it('deletes a service after confirmation', async () => {
+    useDefaults([doc()], [service()]);
+    let deleted = false;
+    server.use(
+      http.delete('/api/sbom/platform/s1', () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Delete PostgreSQL/ }));
+    expect(deleted).toBe(false);
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleted).toBe(true));
+  });
+
+  it('prints production documents only, plus platform services', async () => {
+    useDefaults(
+      [doc(), staging],
+      [service(), service({ id: 's2', name: 'Redis', version: null, provider: null })],
+    );
+    vi.spyOn(globalThis, 'print').mockImplementation(() => {});
+    const requested: string[] = [];
+    server.use(
+      http.get('/api/sbom/documents/:id/components', ({ params }) => {
+        requested.push(String(params.id));
+        return HttpResponse.json({
+          items: components,
+          total: 2,
+          page: 1,
+          page_size: 50,
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:export']);
+    await user.click(await screen.findByRole('button', { name: /Download PDF/ }));
+    await waitFor(() => expect(document.querySelector('[data-sbom-document]')).not.toBeNull());
+    const printed = document.querySelector('[data-sbom-document]') as HTMLElement;
+    expect(within(printed).queryByText(/api-stg/)).not.toBeInTheDocument();
+    expect(requested).not.toContain('d2');
+    const table = within(printed).getByRole('table', {
+      name: 'Platform and managed services',
+    });
+    expect(within(table).getByText('PostgreSQL')).toBeInTheDocument();
+    expect(within(table).getByText('unknown')).toBeInTheDocument();
   });
 });
 
@@ -186,7 +334,9 @@ describe('SbomSearch URL sync', () => {
         </button>
       );
     }
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/sbom?q=lodash']}>

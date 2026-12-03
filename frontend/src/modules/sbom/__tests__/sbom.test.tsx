@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { server } from '@/test/setup';
@@ -27,12 +27,17 @@ function hit(overrides: Partial<SearchHit> = {}): SearchHit {
     digest: 'sha256:x',
     received_at: '2026-12-01T10:00:00Z',
     is_current: true,
+    environment_kind: 'production',
+    source: 'image',
+    version_known: true,
     ...overrides,
   };
 }
 
 function renderWithProviders(ui: JSX.Element, path = '/sbom'): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
@@ -56,7 +61,10 @@ describe('SbomSearch', () => {
     await user.click(input);
     await user.type(input, 'lodash');
     expect(await screen.findByText('Alpha')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', '/projects/p1/sbom');
+    expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute(
+      'href',
+      '/projects/p1/sbom',
+    );
     expect(screen.getByText('abcdef1')).toBeInTheDocument();
     await user.type(input, 'x');
     expect(input).toHaveFocus();
@@ -84,17 +92,106 @@ describe('SbomSearch', () => {
   });
 });
 
+describe('SbomSearch staging and platform', () => {
+  it('writes include staging to the URL and sends include_staging', async () => {
+    const seen: (string | null)[] = [];
+    server.use(
+      http.get('/api/sbom/search', ({ request }) => {
+        seen.push(new URL(request.url).searchParams.get('include_staging'));
+        return HttpResponse.json({ items: [], total: 0, truncated: false });
+      }),
+    );
+    function Probe(): JSX.Element {
+      return <output data-testid="search">{useLocation().search}</output>;
+    }
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <SbomSearch />
+        <Probe />
+      </>,
+      '/sbom?q=lodash',
+    );
+    await waitFor(() => expect(seen).toContain('false'));
+    await user.click(screen.getByLabelText('Include staging'));
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('staging=1'));
+    await waitFor(() => expect(seen).toContain('true'));
+  });
+
+  it('renders platform hits with provider and unknown version', async () => {
+    const platform = hit({
+      component: 'platform',
+      source: 'platform',
+      version: null,
+      version_known: false,
+      image: 'AWS RDS',
+      digest: '',
+      commit_sha: '',
+      package: 'PostgreSQL',
+      purl: null,
+      environment: 'staging',
+      environment_kind: 'staging',
+    });
+    server.use(
+      http.get('/api/sbom/search', () =>
+        HttpResponse.json({ items: [platform], total: 1, truncated: false }),
+      ),
+    );
+    renderWithProviders(<SbomSearch />, '/sbom?q=postgres');
+    expect(await screen.findByText('PostgreSQL')).toBeInTheDocument();
+    expect(screen.getByText('platform')).toBeInTheDocument();
+    expect(screen.getByText('AWS RDS')).toBeInTheDocument();
+    expect(screen.getByText('version unknown')).toBeInTheDocument();
+    expect(screen.getByText('staging')).toBeInTheDocument();
+  });
+});
+
 describe('SbomCoverage', () => {
+  it('renders the staging column, with a dash when not applicable', async () => {
+    const base = {
+      github_repo: 'org/repo',
+      repo_renamed_to: null,
+      last_deploy_at: null,
+      last_sbom_at: null,
+      status: 'ok' as const,
+      staging_last_deploy_at: null,
+      staging_last_sbom_at: null,
+    };
+    const rows: CoverageRow[] = [
+      {
+        ...base,
+        project_id: 'a',
+        project_name: 'Alpha',
+        staging_status: 'missing',
+      },
+      { ...base, project_id: 'b', project_name: 'Beta', staging_status: null },
+    ];
+    server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
+    renderWithProviders(<SbomCoverage />, '/sbom/coverage');
+    expect(await screen.findByRole('columnheader', { name: 'Staging' })).toBeInTheDocument();
+    expect(screen.getByText('missing')).toBeInTheDocument();
+    expect(screen.getByLabelText('No staging')).toHaveTextContent('—');
+  });
+
   it('renders ok, missing and never statuses', async () => {
     const base = {
       github_repo: 'org/repo',
       repo_renamed_to: null,
       last_deploy_at: null,
       last_sbom_at: null,
+      staging_status: null,
+      staging_last_deploy_at: null,
+      staging_last_sbom_at: null,
     };
     const rows: CoverageRow[] = [
       { ...base, project_id: 'a', project_name: 'Alpha', status: 'ok' },
-      { ...base, project_id: 'b', project_name: 'Beta', status: 'missing', repo_renamed_to: 'org/new' },
+      {
+        ...base,
+        project_id: 'b',
+        project_name: 'Beta',
+        status: 'missing',
+        repo_renamed_to: 'org/new',
+      },
       { ...base, project_id: 'c', project_name: 'Gamma', status: 'never' },
     ];
     server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));

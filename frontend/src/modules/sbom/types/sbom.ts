@@ -1,5 +1,7 @@
 export type SbomFormat = 'cyclonedx' | 'spdx';
 export type CoverageStatus = 'ok' | 'missing' | 'never';
+export type EnvironmentKind = 'production' | 'staging';
+export type HitSource = 'image' | 'platform';
 
 export interface SearchHit {
   project_id: string;
@@ -15,6 +17,9 @@ export interface SearchHit {
   digest: string;
   received_at: string;
   is_current: boolean;
+  environment_kind: EnvironmentKind;
+  source: HitSource;
+  version_known: boolean;
 }
 
 export interface SearchResult {
@@ -27,6 +32,7 @@ export interface DocumentSummary {
   id: string;
   component: string;
   environment: string;
+  environment_kind: EnvironmentKind;
   image: string;
   digest: string;
   commit_sha: string;
@@ -71,4 +77,25 @@ export interface CoverageRow {
   last_deploy_at: string | null;
   last_sbom_at: string | null;
   status: CoverageStatus;
+  staging_status: CoverageStatus | null;
+  staging_last_deploy_at: string | null;
+  staging_last_sbom_at: string | null;
+}
+
+export interface PlatformService {
+  id: string;
+  project_id: string;
+  name: string;
+  version: string | null;
+  provider: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlatformServiceInput {
+  name: string;
+  version: string | null;
+  provider: string | null;
+  notes: string | null;
 }

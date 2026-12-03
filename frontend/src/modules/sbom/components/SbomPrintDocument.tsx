@@ -1,5 +1,5 @@
 import { documentLabel, formatDate, licenseLabel, shortSha } from './sbomFormat';
-import type { DocumentSummary, SbomComponent } from '../types/sbom';
+import type { DocumentSummary, PlatformService, SbomComponent } from '../types/sbom';
 
 export interface PrintableDocument {
   readonly doc: DocumentSummary;
@@ -12,6 +12,7 @@ interface Props {
   readonly clientName: string | null;
   readonly generatedOn: string;
   readonly documents: PrintableDocument[];
+  readonly services: PlatformService[];
 }
 
 const CELL = 'border px-2 py-1 text-left align-top';
@@ -34,6 +35,7 @@ export function SbomPrintDocument({
   clientName,
   generatedOn,
   documents,
+  services,
 }: Props): JSX.Element {
   return (
     <article data-sbom-document className="hidden space-y-5 text-sm leading-relaxed">
@@ -82,6 +84,35 @@ export function SbomPrintDocument({
                 <td className={`${CELL} tabular-nums`}>{doc.component_count}</td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold">Platform and managed services</h2>
+        <table aria-label="Platform and managed services" className="w-full border-collapse">
+          <thead>
+            <tr>
+              <th className={HEAD_CELL}>Name</th>
+              <th className={HEAD_CELL}>Version</th>
+              <th className={HEAD_CELL}>Provider</th>
+            </tr>
+          </thead>
+          <tbody>
+            {services.map((s) => (
+              <tr key={s.id}>
+                <td className={CELL}>{s.name}</td>
+                <td className={`${CELL} tabular-nums`}>{s.version ?? 'unknown'}</td>
+                <td className={CELL}>{s.provider ?? '-'}</td>
+              </tr>
+            ))}
+            {services.length === 0 && (
+              <tr>
+                <td colSpan={3} className={CELL}>
+                  None declared
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </section>

@@ -14,6 +14,7 @@ const SHORT_SHA_LENGTH = 7;
 const urlSchema = {
   q: { defaultValue: '' },
   history: { defaultValue: false },
+  staging: { defaultValue: false },
 };
 
 function errorDetail(error: unknown): string {
@@ -33,6 +34,7 @@ function hitKey(hit: SearchHit): string {
     hit.project_id,
     hit.component,
     hit.environment,
+    hit.source,
     hit.commit_sha,
     hit.purl ?? hit.package,
     hit.version,
@@ -40,19 +42,34 @@ function hitKey(hit: SearchHit): string {
 }
 
 function HitRow({ hit }: Readonly<{ hit: SearchHit }>): JSX.Element {
+  const isPlatform = hit.source === 'platform';
   return (
     <tr className="border-b last:border-0">
       <td className="px-3 py-2">
-        <Link to={`/projects/${hit.project_id}/sbom`} className="underline-offset-2 hover:underline">
+        <Link
+          to={`/projects/${hit.project_id}/sbom`}
+          className="underline-offset-2 hover:underline"
+        >
           {hit.project_name}
         </Link>
       </td>
-      <td className="px-3 py-2">{hit.component}</td>
+      <td className="px-3 py-2">{isPlatform ? 'platform' : hit.component}</td>
       <td className="px-3 py-2">{hit.environment}</td>
-      <td className="px-3 py-2 font-mono">{hit.package}</td>
-      <td className="px-3 py-2 font-mono tabular-nums">{hit.version ?? '-'}</td>
+      <td className="px-3 py-2 font-mono">
+        {hit.package}
+        {isPlatform && hit.image && (
+          <span className="ml-2 font-sans text-xs text-muted-foreground">{hit.image}</span>
+        )}
+      </td>
       <td className="px-3 py-2 font-mono tabular-nums">
-        {hit.commit_sha.slice(0, SHORT_SHA_LENGTH)}
+        {hit.version_known ? (
+          (hit.version ?? '-')
+        ) : (
+          <span className="font-sans text-muted-foreground">version unknown</span>
+        )}
+      </td>
+      <td className="px-3 py-2 font-mono tabular-nums">
+        {isPlatform ? '-' : hit.commit_sha.slice(0, SHORT_SHA_LENGTH)}
       </td>
       <td className="px-3 py-2 font-mono tabular-nums">{formatDate(hit.received_at)}</td>
     </tr>
@@ -80,7 +97,7 @@ export default function SbomSearch(): JSX.Element {
     return () => clearTimeout(timer);
   }, [input, state.q, setState]);
 
-  const { data, error, isError } = useSbomSearch(state.q, state.history);
+  const { data, error, isError } = useSbomSearch(state.q, state.history, state.staging);
   const tooShort = state.q.trim().length < MIN_SEARCH_LENGTH;
 
   return (
@@ -101,6 +118,14 @@ export default function SbomSearch(): JSX.Element {
             onCheckedChange={(checked) => setState({ history: checked === true })}
           />
           <Label htmlFor="sbom-history">Include history</Label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="sbom-staging"
+            checked={state.staging}
+            onCheckedChange={(checked) => setState({ staging: checked === true })}
+          />
+          <Label htmlFor="sbom-staging">Include staging</Label>
         </div>
       </div>
 

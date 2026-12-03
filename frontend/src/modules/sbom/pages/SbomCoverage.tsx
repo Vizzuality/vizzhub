@@ -10,6 +10,16 @@ const STATUS_STYLE: Record<CoverageStatus, { dot: string; label: string }> = {
   never: { dot: 'bg-muted-foreground', label: 'never' },
 };
 
+function StatusDot({ status }: Readonly<{ status: CoverageStatus }>): JSX.Element {
+  const style = STATUS_STYLE[status];
+  return (
+    <span className="inline-flex items-center gap-2 text-foreground">
+      <span className={cn('inline-block h-2 w-2 shrink-0 rounded-full', style.dot)} />
+      {style.label}
+    </span>
+  );
+}
+
 function formatDate(iso: string | null): string {
   return iso ? iso.slice(0, 10) : '-';
 }
@@ -36,11 +46,11 @@ export default function SbomCoverage(): JSX.Element {
             <th className="px-3 py-2 font-medium">Last deploy</th>
             <th className="px-3 py-2 font-medium">Last SBOM</th>
             <th className="px-3 py-2 font-medium">Status</th>
+            <th className="px-3 py-2 font-medium">Staging</th>
           </tr>
         </thead>
         <tbody>
           {data.map((row) => {
-            const style = STATUS_STYLE[row.status];
             return (
               <tr key={row.project_id} className="border-b last:border-0">
                 <td className="px-3 py-2">
@@ -59,20 +69,28 @@ export default function SbomCoverage(): JSX.Element {
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2 font-mono tabular-nums">{formatDate(row.last_deploy_at)}</td>
+                <td className="px-3 py-2 font-mono tabular-nums">
+                  {formatDate(row.last_deploy_at)}
+                </td>
                 <td className="px-3 py-2 font-mono tabular-nums">{formatDate(row.last_sbom_at)}</td>
                 <td className="px-3 py-2">
-                  <span className="inline-flex items-center gap-2 text-foreground">
-                    <span className={cn('inline-block h-2 w-2 shrink-0 rounded-full', style.dot)} />
-                    {style.label}
-                  </span>
+                  <StatusDot status={row.status} />
+                </td>
+                <td className="px-3 py-2">
+                  {row.staging_status ? (
+                    <StatusDot status={row.staging_status} />
+                  ) : (
+                    <span aria-label="No staging" className="text-muted-foreground">
+                      —
+                    </span>
+                  )}
                 </td>
               </tr>
             );
           })}
           {data.length === 0 && (
             <tr>
-              <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
+              <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
                 No live projects in scope
               </td>
             </tr>

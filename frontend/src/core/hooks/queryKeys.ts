@@ -289,12 +289,14 @@ export const queryKeys = {
   },
   sbom: {
     all: ['sbom'] as const,
-    search: (q: string, includeHistory: boolean) => ['sbom', 'search', q, includeHistory] as const,
+    search: (q: string, includeHistory: boolean, includeStaging: boolean) =>
+      ['sbom', 'search', q, includeHistory, includeStaging] as const,
     project: (projectId: string) => ['sbom', 'project', projectId] as const,
     history: (projectId: string) => ['sbom', 'history', projectId] as const,
     components: (documentId: string, filters: Record<string, unknown>) =>
       ['sbom', 'components', documentId, filters] as const,
     coverage: () => ['sbom', 'coverage'] as const,
+    platform: (projectId: string) => ['sbom', 'platform', projectId] as const,
   },
   devstack: {
     all: ['devstack'] as const,
