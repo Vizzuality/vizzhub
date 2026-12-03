@@ -1,0 +1,153 @@
+"""Read queries over the SBOM inventory."""
+
+import re
+from uuid import UUID
+
+from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.models.project import ProjectDB
+from app.modules.sbom.models import (
+    SbomComponentDB,
+    SbomDocumentDB,
+    SbomDocumentProjectDB,
+)
+from app.modules.sbom.schemas import ComponentOut, DocumentSummary, Page, SearchHit
+from app.modules.sbom.scope import sbom_project_scope
+from app.modules.sbom.services.versions import matches, parse_query
+
+MAX_PAGE_SIZE = 200
+
+
+def _escape_like(value: str) -> str:
+    return re.sub(r"([\\%_])", r"\\\1", value)
+
+
+async def search_packages(
+    db: AsyncSession, query: str, include_history: bool = False, limit: int = 200
+) -> list[SearchHit]:
+    """Raises ValueError on a malformed query."""
+    parsed = parse_query(query)
+    name = parsed.normalized_name
+    prefix = parsed.op is None and name.endswith("*")
+    stmt = (
+        select(SbomComponentDB, SbomDocumentDB, ProjectDB, SbomDocumentProjectDB.is_current)
+        .join(SbomDocumentDB, SbomDocumentDB.id == SbomComponentDB.document_id)
+        .join(SbomDocumentProjectDB, SbomDocumentProjectDB.document_id == SbomDocumentDB.id)
+        .join(ProjectDB, ProjectDB.id == SbomDocumentProjectDB.project_id)
+    )
+    if prefix:
+        stmt = stmt.where(
+            SbomComponentDB.normalized_name.startswith(
+                _escape_like(name.rstrip("*")), autoescape=False, escape="\\"
+            )
+        )
+    else:
+        stmt = stmt.where(SbomComponentDB.normalized_name == name)
+    if not include_history:
+        stmt = stmt.where(SbomDocumentProjectDB.is_current.is_(True), sbom_project_scope())
+    stmt = stmt.order_by(
+        ProjectDB.name, SbomDocumentDB.component, SbomDocumentDB.received_at.desc()
+    )
+
+    hits: list[SearchHit] = []
+    for component, document, project, is_current in (await db.execute(stmt)).all():
+        if not matches(component.version, parsed):
+            continue
+        hits.append(
+            SearchHit(
+                project_id=project.id,
+                project_name=project.name,
+                component=document.component,
+                environment=document.environment,
+                package=component.name,
+                version=component.version,
+                type=component.type,
+                purl=component.purl,
+                commit_sha=document.commit_sha,
+                image=document.image,
+                digest=document.digest,
+                received_at=document.received_at,
+                is_current=is_current,
+            )
+        )
+        if len(hits) >= limit:
+            break
+    return hits
+
+
+def _summary(document: SbomDocumentDB, is_current: bool) -> DocumentSummary:
+    return DocumentSummary(
+        id=document.id,
+        component=document.component,
+        environment=document.environment,
+        image=document.image,
+        digest=document.digest,
+        commit_sha=document.commit_sha,
+        ref=document.ref,
+        workflow_run_url=document.workflow_run_url,
+        generator=document.generator,
+        received_at=document.received_at,
+        component_count=document.component_count,
+        counts_by_type=document.counts_by_type,
+        licenses=document.licenses,
+        is_current=is_current,
+    )
+
+
+def _project_documents(project_id: UUID) -> Select[tuple[SbomDocumentDB, bool]]:
+    return (
+        select(SbomDocumentDB, SbomDocumentProjectDB.is_current)
+        .join(SbomDocumentProjectDB, SbomDocumentProjectDB.document_id == SbomDocumentDB.id)
+        .where(SbomDocumentProjectDB.project_id == project_id)
+    )
+
+
+async def get_project_current(db: AsyncSession, project_id: UUID) -> list[DocumentSummary]:
+    stmt = _project_documents(project_id).where(SbomDocumentProjectDB.is_current.is_(True))
+    stmt = stmt.order_by(SbomDocumentDB.component, SbomDocumentDB.environment)
+    return [_summary(doc, cur) for doc, cur in (await db.execute(stmt)).all()]
+
+
+async def get_project_history(
+    db: AsyncSession, project_id: UUID, limit: int = 50
+) -> list[DocumentSummary]:
+    stmt = _project_documents(project_id).order_by(SbomDocumentDB.received_at.desc()).limit(limit)
+    return [_summary(doc, cur) for doc, cur in (await db.execute(stmt)).all()]
+
+
+async def list_components(
+    db: AsyncSession,
+    document_id: UUID,
+    search: str | None = None,
+    type: str | None = None,  # noqa: A002
+    license: str | None = None,  # noqa: A002
+    page: int = 1,
+    page_size: int = 50,
+) -> Page[ComponentOut]:
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), MAX_PAGE_SIZE)
+    conditions = [SbomComponentDB.document_id == document_id]
+    if search:
+        conditions.append(
+            SbomComponentDB.name.icontains(_escape_like(search), autoescape=False, escape="\\")
+        )
+    if type:
+        conditions.append(SbomComponentDB.type == type)
+    if license:
+        conditions.append(SbomComponentDB.licenses.contains([license]))
+    total = (
+        await db.execute(select(func.count()).select_from(SbomComponentDB).where(*conditions))
+    ).scalar_one()
+    rows = await db.execute(
+        select(SbomComponentDB)
+        .where(*conditions)
+        .order_by(SbomComponentDB.normalized_name, SbomComponentDB.version, SbomComponentDB.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = [
+        ComponentOut(name=c.name, version=c.version, type=c.type, purl=c.purl, licenses=c.licenses)
+        for c in rows.scalars()
+    ]
+    return Page[ComponentOut](items=items, total=total, page=page, page_size=page_size)
