@@ -7,7 +7,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB, ProjectStatus
-from app.modules.notifications.models.slack import AlertDefinitionDB, MessageTemplateDB
+from app.modules.notifications.models.slack import (
+    AlertDefinitionDB,
+    MessageTemplateDB,
+    ScheduledJobRunDB,
+)
 from app.modules.sbom.models import SbomDocumentDB, SbomRepositoryDB
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.services.deploy_check import check_pending_deploys
@@ -79,7 +83,7 @@ async def test_marks_ok_when_sbom_exists(db_session: AsyncSession, default_progr
     await _project(db_session)
     await _document(db_session)
     event = await _event(db_session, timedelta(hours=1))
-    assert await check_pending_deploys(db_session, NOW) == []
+    assert (await check_pending_deploys(db_session, NOW)).missing == []
     assert event.status == "ok"
 
 
@@ -87,7 +91,7 @@ async def test_marks_ok_when_sbom_exists(db_session: AsyncSession, default_progr
 async def test_marks_missing_after_grace(db_session: AsyncSession, default_program: str) -> None:
     project = await _project(db_session)
     event = await _event(db_session, timedelta(hours=1))
-    missing = await check_pending_deploys(db_session, NOW)
+    missing = (await check_pending_deploys(db_session, NOW)).missing
     assert [m.event for m in missing] == [event]
     assert missing[0].project_names == [project.name]
     assert event.status == "missing"
@@ -97,25 +101,66 @@ async def test_marks_missing_after_grace(db_session: AsyncSession, default_progr
 async def test_leaves_pending_inside_grace(db_session: AsyncSession, default_program: str) -> None:
     await _project(db_session)
     event = await _event(db_session, timedelta(minutes=10))
-    assert await check_pending_deploys(db_session, NOW) == []
+    assert (await check_pending_deploys(db_session, NOW)).missing == []
     assert event.status == "pending"
 
 
 @pytest.mark.asyncio
-async def test_ignores_events_older_than_lookback(
+async def test_pending_older_than_lookback_becomes_ignored(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    stale = await _event(db_session, timedelta(days=3))
+    recent = await _event(db_session, timedelta(minutes=10), deployment_id=2)
+
+    result = await check_pending_deploys(db_session, NOW)
+
+    assert result.missing == [] and result.expired == 1
+    await db_session.refresh(stale)
+    await db_session.refresh(recent)
+    assert stale.status == "ignored"
+    assert recent.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_missing_flips_to_ok_when_sbom_arrives_late(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    event = await _event(db_session, timedelta(hours=1))
+    assert len((await check_pending_deploys(db_session, NOW)).missing) == 1
+    assert event.status == "missing"
+
+    second = await check_pending_deploys(db_session, NOW)
+    assert second.missing == [] and event.status == "missing"
+
+    await _document(db_session)
+    third = await check_pending_deploys(db_session, NOW)
+    assert third.missing == [] and third.checked == 1
+    assert event.status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_missing_older_than_lookback_is_not_rechecked(
     db_session: AsyncSession, default_program: str
 ) -> None:
     await _project(db_session)
     event = await _event(db_session, timedelta(days=3))
-    assert await check_pending_deploys(db_session, NOW) == []
-    assert event.status == "pending"
+    event.status = "missing"
+    await db_session.flush()
+    await _document(db_session)
+
+    result = await check_pending_deploys(db_session, NOW)
+
+    assert result.checked == 0
+    assert event.status == "missing"
 
 
 @pytest.mark.asyncio
 async def test_ignored_when_no_live_project(db_session: AsyncSession, default_program: str) -> None:
     await _project(db_session, ProjectStatus.FINISHED)
     event = await _event(db_session, timedelta(hours=1))
-    assert await check_pending_deploys(db_session, NOW) == []
+    assert (await check_pending_deploys(db_session, NOW)).missing == []
     assert event.status == "ignored"
 
 
@@ -170,6 +215,7 @@ async def test_worker_sends_nothing_when_alert_disabled(
     result = await job.check_sbom_coverage({"db": db_session})
 
     assert result["status"] == "completed"
+    assert result["checked"] == 1
     assert sent == []
     await db_session.refresh(event)
     assert event.status == "missing"
@@ -267,3 +313,26 @@ async def test_worker_does_not_resend_notified(
 
     assert len(sent) == 1
     assert second["alerts_sent"] == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_stores_checked_events_not_notified(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _project(db_session)
+    await _document(db_session)
+    now = datetime.now(UTC)
+    await _event(db_session, timedelta(hours=1), deployment_id=1, now=now)
+    other = await _event(db_session, timedelta(hours=1), deployment_id=2, now=now)
+    other.commit_sha = "e" * 40
+    await _enable_alert(db_session)
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+
+    result = await job.check_sbom_coverage({"db": db_session})
+
+    assert result["alerts_sent"] == 1
+    job_run = await db_session.get(ScheduledJobRunDB, result["job_run_id"])
+    assert job_run is not None
+    assert job_run.projects_checked == 2
+    assert job_run.alerts_sent == 1

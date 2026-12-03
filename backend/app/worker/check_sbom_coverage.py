@@ -79,7 +79,7 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
 
     try:
         now = datetime.now(UTC)
-        await check_pending_deploys(db, now)
+        check = await check_pending_deploys(db, now)
         # Commit statuses first: the coverage view must reflect them even with the alert off.
         await db.commit()
 
@@ -112,13 +112,21 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
                         logger.exception("sbom_notify_failed", deployment_id=deployment_id)
 
         await db.refresh(job_run)
-        job_run.projects_checked = len(to_notify)
+        job_run.projects_checked = check.checked
         job_run.alerts_sent = alerts_sent
         await complete_job_run(db, job_run)
-        logger.info("job_completed", missing=len(to_notify), alerts_sent=alerts_sent)
+        logger.info(
+            "job_completed",
+            job_name="check_sbom_coverage",
+            checked=check.checked,
+            expired=check.expired,
+            missing=len(to_notify),
+            alerts_sent=alerts_sent,
+        )
         return {
             "status": "completed",
             "job_run_id": job_run.id,
+            "checked": check.checked,
             "missing": len(to_notify),
             "alerts_sent": alerts_sent,
         }

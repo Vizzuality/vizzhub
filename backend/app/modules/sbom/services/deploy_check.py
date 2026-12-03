@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
@@ -22,17 +22,16 @@ class MissingSbom:
     project_ids: list[UUID] = field(default_factory=list)
 
 
-async def check_pending_deploys(db: AsyncSession, now: datetime) -> list[MissingSbom]:
-    result = await db.execute(
-        select(SbomDeployEventDB).where(
-            SbomDeployEventDB.status == "pending",
-            SbomDeployEventDB.deployed_at > now - LOOKBACK,
-            SbomDeployEventDB.deployed_at < now - GRACE,
-        )
-    )
-    missing: list[MissingSbom] = []
-    for event in result.scalars().all():
-        has_sbom = await db.scalar(
+@dataclass
+class DeployCheckResult:
+    checked: int
+    expired: int
+    missing: list[MissingSbom]
+
+
+async def _has_sbom(db: AsyncSession, event: SbomDeployEventDB) -> bool:
+    return bool(
+        await db.scalar(
             select(
                 exists().where(
                     SbomDocumentDB.repository_id == event.repository_id,
@@ -41,8 +40,46 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> list[Missing
                 )
             )
         )
-        if has_sbom:
+    )
+
+
+async def check_pending_deploys(db: AsyncSession, now: datetime) -> DeployCheckResult:
+    """Classify pending deploys and re-check recent missing ones.
+
+    The SBOM test is per deploy commit and environment, not per component: a
+    multi-image deploy counts as covered once any of its images uploaded.
+    A `missing` deploy flips to `ok` when its SBOM arrives late (a manual
+    re-run), as long as it is within LOOKBACK. Pending deploys older than
+    LOOKBACK (worker down) are set to `ignored` instead of waiting forever.
+    """
+    expired = await db.execute(
+        update(SbomDeployEventDB)
+        .where(
+            SbomDeployEventDB.status == "pending",
+            SbomDeployEventDB.deployed_at <= now - LOOKBACK,
+        )
+        .values(status="ignored")
+        .execution_options(synchronize_session="fetch")
+    )
+    result = await db.execute(
+        select(SbomDeployEventDB).where(
+            SbomDeployEventDB.deployed_at > now - LOOKBACK,
+            or_(
+                and_(
+                    SbomDeployEventDB.status == "pending",
+                    SbomDeployEventDB.deployed_at < now - GRACE,
+                ),
+                SbomDeployEventDB.status == "missing",
+            ),
+        )
+    )
+    events = result.scalars().all()
+    missing: list[MissingSbom] = []
+    for event in events:
+        if await _has_sbom(db, event):
             event.status = "ok"
+            continue
+        if event.status == "missing":
             continue
         projects = await find_projects_for_repo(db, event.repository_id, event.repository_full_name)
         if not projects:
@@ -57,7 +94,7 @@ async def check_pending_deploys(db: AsyncSession, now: datetime) -> list[Missing
             )
         )
     await db.flush()
-    return missing
+    return DeployCheckResult(checked=len(events), expired=expired.rowcount or 0, missing=missing)
 
 
 async def unnotified_missing(db: AsyncSession, now: datetime) -> list[MissingSbom]:
