@@ -234,7 +234,7 @@ async def test_staging_missing_is_not_notified(
     assert event.notified_at is None
 
 
-async def _enable_alert(db: AsyncSession) -> AlertDefinitionDB:
+async def _enable_alert(db: AsyncSession, channel_id: str = "") -> AlertDefinitionDB:
     definition = AlertDefinitionDB(
         name="sbom_missing_on_deploy",
         description="d",
@@ -242,6 +242,7 @@ async def _enable_alert(db: AsyncSession) -> AlertDefinitionDB:
         channel_type="leadership",
         schedule="event",
         is_enabled=True,
+        config_json={"recipient_slack_channel_id": channel_id},
     )
     db.add(definition)
     await db.flush()
@@ -312,6 +313,21 @@ async def test_worker_notifies_leadership_when_enabled(
     ]
     await db_session.refresh(event)
     assert event.notified_at is not None
+
+
+@pytest.mark.asyncio
+async def test_worker_posts_to_configured_channel(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _project(db_session)
+    await _event(db_session, timedelta(hours=1), now=datetime.now(UTC))
+    await _enable_alert(db_session, channel_id="CVIZZHUB")
+    sent: list[tuple[str, str]] = []
+    _patch_slack(monkeypatch, sent)
+
+    await job.check_sbom_coverage({"db": db_session})
+
+    assert [channel for channel, _ in sent] == ["CVIZZHUB"]
 
 
 async def _setup_missing(db: AsyncSession, count: int = 1) -> list[SbomDeployEventDB]:

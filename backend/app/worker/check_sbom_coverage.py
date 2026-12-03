@@ -1,4 +1,4 @@
-"""Flags production deploys without an SBOM and notifies the leadership channel."""
+"""Flags production deploys without an SBOM and notifies the configured Slack channel."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -86,8 +86,13 @@ async def _resolve_alert_config(db: AsyncSession) -> tuple[int, str, str] | None
     if alert_definition is None:
         return None
     bot_token = await get_slack_bot_token(db)
-    channel_id = await get_slack_leadership_channel(db) if bot_token else None
-    if not bot_token or not channel_id:
+    if not bot_token:
+        return None
+    # The channel picked in the alert admin, else the leadership channel.
+    channel_id = (alert_definition.config_json or {}).get(
+        "recipient_slack_channel_id"
+    ) or await get_slack_leadership_channel(db)
+    if not channel_id:
         return None
     return alert_definition.id, bot_token, channel_id
 
