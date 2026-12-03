@@ -16,7 +16,11 @@ from app.modules.sbom.models import (
 )
 from app.modules.sbom.schemas import CoverageRow
 from app.modules.sbom.scope import sbom_project_scope
-from app.modules.sbom.services.environments import EnvironmentKind, classify_environment
+from app.modules.sbom.services.environments import (
+    PLATFORM_COMPONENT,
+    EnvironmentKind,
+    classify_environment,
+)
 
 
 def _status(
@@ -47,6 +51,7 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
             func.max(SbomDocumentDB.received_at),
         )
         .join(SbomDocumentDB, SbomDocumentDB.id == SbomDocumentProjectDB.document_id)
+        .where(SbomDocumentDB.component != PLATFORM_COMPONENT)
         .group_by(SbomDocumentProjectDB.project_id, SbomDocumentDB.environment)
     )
     for project_id, environment, received_at in sbom_rows.tuples().all():

@@ -5,6 +5,9 @@ from sqlalchemy import ColumnElement, or_
 
 EnvironmentKind = Literal["production", "staging"]
 
+# Component name of the generated platform-services document (no application packages).
+PLATFORM_COMPONENT = "platform"
+
 ENVIRONMENT_KINDS: tuple[EnvironmentKind, ...] = ("production", "staging")
 _SUFFIXED = {kind: re.compile(rf"{kind}-[a-z0-9][a-z0-9-]*") for kind in ENVIRONMENT_KINDS}
 

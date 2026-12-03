@@ -317,6 +317,20 @@ async def test_coverage_statuses(client: AsyncClient, db_session: AsyncSession) 
 
 
 @pytest.mark.asyncio
+async def test_platform_document_alone_does_not_count_in_coverage(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session, name="p-platform-only")
+    repo = await _repo(db_session, project.github_repo or "")
+    await _document(db_session, project, [("pg", "16")], component="platform", repo=repo)
+
+    rows = {r["project_name"]: r for r in (await client.get("/api/sbom/coverage")).json()}
+
+    assert rows["p-platform-only"]["status"] == "never"
+    assert rows["p-platform-only"]["last_sbom_at"] is None
+
+
+@pytest.mark.asyncio
 async def test_coverage_reports_staging_separately(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

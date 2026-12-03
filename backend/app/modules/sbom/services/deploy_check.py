@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.models.document import SbomDocumentDB
-from app.modules.sbom.services.environments import environment_kind_clause
+from app.modules.sbom.services.environments import PLATFORM_COMPONENT, environment_kind_clause
 from app.modules.sbom.services.repositories import find_projects_for_repo
 
 GRACE = timedelta(minutes=30)
@@ -41,6 +41,8 @@ async def _has_sbom(db: AsyncSession, event: SbomDeployEventDB) -> bool:
                     SbomDocumentDB.repository_id == event.repository_id,
                     SbomDocumentDB.commit_sha == event.commit_sha,
                     SbomDocumentDB.environment == event.environment,
+                    # A platform document alone must not hide failed image scans.
+                    SbomDocumentDB.component != PLATFORM_COMPONENT,
                 )
             )
         )

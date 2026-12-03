@@ -57,14 +57,14 @@ async def _event(
     return event
 
 
-async def _document(db: AsyncSession) -> None:
+async def _document(db: AsyncSession, component: str = "api") -> None:
     if await db.get(SbomRepositoryDB, REPO_ID) is None:
         db.add(SbomRepositoryDB(repository_id=REPO_ID, full_name=REPO))
         await db.flush()
     db.add(
         SbomDocumentDB(
             repository_id=REPO_ID,
-            component="api",
+            component=component,
             environment="production",
             image="ghcr.io/acme/widget:1",
             digest="sha256:" + "a" * 64,
@@ -89,6 +89,18 @@ async def test_marks_ok_when_sbom_exists(db_session: AsyncSession, default_progr
     event = await _event(db_session, timedelta(hours=1))
     assert (await check_pending_deploys(db_session, NOW)).missing == []
     assert event.status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_platform_document_alone_does_not_cover_deploy(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    await _project(db_session)
+    await _document(db_session, component="platform")
+    event = await _event(db_session, timedelta(hours=1))
+    missing = (await check_pending_deploys(db_session, NOW)).missing
+    assert [m.event for m in missing] == [event]
+    assert event.status == "missing"
 
 
 @pytest.mark.asyncio
