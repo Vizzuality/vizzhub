@@ -32,6 +32,7 @@ class OidcClaims:
     ref: str
     environment: str | None
     run_id: str
+    job_workflow_ref: str | None = None
 
     @property
     def workflow_run_url(self) -> str:
@@ -93,6 +94,7 @@ async def verify_github_oidc(token: str) -> OidcClaims:
         raise OidcError("owner_not_allowed")
 
     environment = payload.get("environment")
+    workflow_ref = payload.get("job_workflow_ref")
     return OidcClaims(
         repository=_str_claim(payload, "repository"),
         repository_id=repository_id,
@@ -101,4 +103,5 @@ async def verify_github_oidc(token: str) -> OidcClaims:
         ref=_str_claim(payload, "ref"),
         environment=environment if isinstance(environment, str) and environment else None,
         run_id=_str_claim(payload, "run_id"),
+        job_workflow_ref=workflow_ref if isinstance(workflow_ref, str) and workflow_ref else None,
     )

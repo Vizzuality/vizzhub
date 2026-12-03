@@ -29,7 +29,7 @@ def _bearer_token(request: Request) -> str:
     return token
 
 
-async def _verify(request: Request) -> OidcClaims:
+async def verify_request(request: Request) -> OidcClaims:
     token = _bearer_token(request)
     try:
         return await verify_github_oidc(token)
@@ -57,7 +57,7 @@ async def _verify(request: Request) -> OidcClaims:
 async def ingest_sbom(request: Request, response: Response, db: DBSession) -> IngestResult:
     context: dict[str, Any] = {}
     try:
-        claims = await _verify(request)
+        claims = await verify_request(request)
         context["repository"] = claims.repository
         context["repository_id"] = claims.repository_id
         environment = ingest_service.check_environment(claims)

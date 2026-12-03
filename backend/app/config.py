@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     sbom_allowed_owner_ids: list[int] = []
     sbom_github_webhook_secret: str = ""
     sbom_oidc_audience: str = "vizzhub"
+    sbom_collector_repository_id: int = 0
+    sbom_collector_workflow_ref: str = ""
 
     # Google Workspace Admin SDK (ISO module)
     google_workspace_client_id: str = ""

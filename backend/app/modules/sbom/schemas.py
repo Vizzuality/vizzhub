@@ -203,6 +203,22 @@ class CollectorComponentIn(BaseModel):
         return _blank_to_none(value)
 
 
+class CollectorJobComponent(BaseModel):
+    name: str
+    context: str
+    dockerfile: str
+    target: str | None
+
+
+class CollectorJob(BaseModel):
+    event_id: UUID
+    repository: str
+    repository_id: int
+    commit_sha: str
+    environment: str
+    components: list[CollectorJobComponent]
+
+
 class CollectorComponentOut(BaseModel):
     id: UUID
     name: str
