@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.modules.sbom.api import webhook as webhook_api
 from app.modules.sbom.models.deploy_event import SbomDeployEventDB
+from app.modules.sbom.models.environment_name import SbomEnvironmentNameDB
 
 URL = "/api/sbom/github-webhook"
 SECRET = "test-webhook-secret"
@@ -248,3 +249,124 @@ async def test_chunked_body_within_limit_keeps_exact_bytes_for_hmac(
 
     assert response.status_code == 202
     assert await _count(db_session) == 1
+
+
+def _platform_payload(deployment_id: int, name: str, **deployment_extra: Any) -> dict[str, Any]:
+    deployment = {
+        "id": deployment_id,
+        "environment": name,
+        "sha": "b" * 40,
+        "creator": {"login": "railway-app[bot]"},
+        **deployment_extra,
+    }
+    return _payload(
+        deployment=deployment,
+        repository={"id": 56, "full_name": "acme/app", "owner": {"id": OWNER_ID}},
+    )
+
+
+async def _names(db: AsyncSession) -> list[SbomEnvironmentNameDB]:
+    return list((await db.execute(select(SbomEnvironmentNameDB))).scalars())
+
+
+async def _map(db: AsyncSession, name: str, target: str, mode: str = "action") -> None:
+    db.add(
+        SbomEnvironmentNameDB(
+            repository_id=56,
+            repository_full_name="acme/app",
+            name=name,
+            target=target,
+            mode=mode,
+        )
+    )
+    await db.flush()
+
+
+@pytest.mark.asyncio
+async def test_unmapped_platform_name_is_recorded_not_tracked(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    response = await _post(client, _platform_payload(900, "acme-app / production"))
+    assert response.json()["result"] == "ignored"
+    (row,) = await _names(db_session)
+    assert (row.name, row.target, row.deploy_count) == ("acme-app / production", None, 1)
+    assert await _count(db_session) == 0
+
+
+@pytest.mark.asyncio
+async def test_mapped_name_creates_event_with_kind_and_raw_name(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await _map(db_session, "acme-app / production", "production", "collector")
+    response = await _post(client, _platform_payload(901, "acme-app / production"))
+    assert response.json()["result"] == "recorded"
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.environment == "production"
+    assert event.raw_environment == "acme-app / production"
+    assert event.collection_mode == "collector"
+    assert event.expected_components is None
+
+
+@pytest.mark.asyncio
+async def test_ignored_mapping_overrides_default_rule(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await _map(db_session, "production", "ignored")
+    await _post(client, _platform_payload(902, "production"))
+    assert await _count(db_session) == 0
+
+
+@pytest.mark.asyncio
+async def test_redelivery_does_not_count_twice(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await _map(db_session, "acme-app / production", "production")
+    payload = _platform_payload(903, "acme-app / production")
+    await _post(client, payload)
+    await _post(client, payload)
+    (row,) = await _names(db_session)
+    assert row.deploy_count == 1
+    assert await _count(db_session) == 1
+    await _post(client, _platform_payload(904, "acme-app / production"))
+    await db_session.refresh(row)
+    assert row.deploy_count == 2
+
+
+def _flightcontrol(services: list[dict[str, str]]) -> dict[str, Any]:
+    return {"payload": {"deployment": {"serviceDeployments": services}}}
+
+
+@pytest.mark.asyncio
+async def test_flightcontrol_expected_components_skip_unchanged_and_managed(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await _map(db_session, "production", "production", "collector")
+    services = [
+        {"serviceGivenId": "client", "type": "web", "status": "PROVISIONING"},
+        {"serviceGivenId": "api", "type": "web", "status": "NO_CHANGE"},
+        {"serviceGivenId": "db", "type": "rds", "status": "PROVISIONING"},
+    ]
+    await _post(client, _platform_payload(905, "production", **_flightcontrol(services)))
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.expected_components == ["client"]
+
+
+@pytest.mark.asyncio
+async def test_flightcontrol_nothing_redeployed_creates_no_event(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await _map(db_session, "production", "production", "collector")
+    services = [{"serviceGivenId": "api", "type": "web", "status": "NO_CHANGE"}]
+    await _post(client, _platform_payload(906, "production", **_flightcontrol(services)))
+    assert await _count(db_session) == 0
+    assert len(await _names(db_session)) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_state_does_not_record_name(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    payload = _platform_payload(907, "production")
+    payload["deployment_status"]["state"] = "failure"
+    await _post(client, payload)
+    assert await _names(db_session) == []
