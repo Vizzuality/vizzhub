@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -78,16 +78,32 @@ async def expected_for_upload(
     return wanted
 
 
+_INCREMENT_FAILURE = text(
+    """
+    UPDATE sbom_deploy_events
+    SET collector_attempts = jsonb_set(
+            coalesce(collector_attempts, '{}'::jsonb),
+            ARRAY[CAST(:component AS text)],
+            to_jsonb(coalesce((collector_attempts ->> CAST(:component AS text))::int, 0) + 1)
+        ),
+        collector_error = :error
+    WHERE id = :id
+    RETURNING (collector_attempts ->> CAST(:component AS text))::int
+    """
+)
+
+
 async def record_failure(
     db: AsyncSession, event: SbomDeployEventDB, component: str, error: str
 ) -> int:
-    # Reassign: in-place JSONB mutation is not tracked by SQLAlchemy.
-    attempts = dict(event.collector_attempts or {})
-    attempts[component] = attempts.get(component, 0) + 1
-    event.collector_attempts = attempts
-    event.collector_error = error[-MAX_ERROR_CHARS:]
-    await db.flush()
-    return attempts[component]
+    # Atomic in SQL: matrix jobs report different components of one event concurrently.
+    result = await db.execute(
+        _INCREMENT_FAILURE,
+        {"component": component, "error": error[-MAX_ERROR_CHARS:], "id": event.id},
+    )
+    attempts = int(result.scalar_one())
+    await db.refresh(event, ["collector_attempts", "collector_error"])
+    return attempts
 
 
 async def _uploaded(db: AsyncSession, event: SbomDeployEventDB) -> set[str]:

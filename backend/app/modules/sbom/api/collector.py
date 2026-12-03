@@ -130,6 +130,7 @@ async def report_failure(
         claims = await verify_request(request)
         collector_service.require_collector(claims)
         event = await collector_service.collector_event(db, payload.event_id)
+        await collector_service.expected_for_upload(db, event, payload.component)
     except IngestRejectedError as exc:
         logger.warning("sbom_rejected", reason=exc.reason, status_code=exc.status_code)
         raise rejected_http(exc) from None

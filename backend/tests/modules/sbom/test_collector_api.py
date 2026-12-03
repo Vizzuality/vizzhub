@@ -4,6 +4,7 @@ import gzip
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
@@ -97,6 +98,7 @@ async def _event(
     age: timedelta = timedelta(hours=1),
     expected: list[str] | None = None,
     attempts: dict[str, int] | None = None,
+    sha: str = SHA,
 ) -> SbomDeployEventDB:
     event = SbomDeployEventDB(
         deployment_id=deployment_id,
@@ -104,7 +106,7 @@ async def _event(
         repository_full_name=REPO,
         environment="production",
         raw_environment="Production",
-        commit_sha=SHA,
+        commit_sha=sha,
         deployed_at=datetime.now(UTC) - age,
         status=status,
         collection_mode=mode,
@@ -407,6 +409,7 @@ async def test_upload_for_action_event_is_forbidden(
     assert response.status_code == 403
     assert response.json()["detail"] == "not_collector_event"
     assert await _count(db_session, SbomDocumentDB) == 0
+    assert puts == {}
 
 
 async def test_upload_requires_collector_identity(
@@ -453,12 +456,94 @@ async def test_failures_count_attempts_and_drop_component(
 async def test_failure_error_keeps_last_2000_chars(
     client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
 ) -> None:
-    event = await _event(db_session, deployment_id=1)
+    event = await _event(db_session, deployment_id=1, expected=["api"])
     await db_session.commit()
 
     assert (await _failure(client, event.id, error="a" * 3000 + "tail")).status_code == 204
     await db_session.refresh(event)
     assert event.collector_error == "a" * 1996 + "tail"
+
+
+async def test_failure_increment_is_atomic_in_sql(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    event = await _event(db_session, deployment_id=1, expected=["api", "web"])
+    await db_session.commit()
+    stale = event.collector_attempts  # in-memory copy that never sees the other report
+
+    assert (await _failure(client, event.id, component="api")).status_code == 204
+    assert (await _failure(client, event.id, component="web")).status_code == 204
+    assert (await _failure(client, event.id, component="api")).status_code == 204
+    assert stale == {}
+    await db_session.refresh(event)
+    assert event.collector_attempts == {"api": 2, "web": 1}
+
+
+async def test_failure_for_unexpected_component_is_400(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    event = await _event(db_session, deployment_id=1, expected=["api"])
+    await db_session.commit()
+
+    response = await _failure(client, event.id, component="other")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "unexpected_component"
+    await db_session.refresh(event)
+    assert event.collector_attempts == {}
+
+
+async def test_duplicate_upload_is_200(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    await _project(db_session)
+    event = await _event(db_session, deployment_id=1, expected=["api"])
+    await db_session.commit()
+
+    first = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    second = await _upload(client, **{"X-Sbom-Deploy-Event": str(event.id)})
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.json()["duplicate"] is True
+    assert second.json()["document_id"] == first.json()["document_id"]
+    assert await _count(db_session, SbomDocumentDB) == 1
+
+
+async def test_late_upload_of_older_deploy_is_not_current(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    oidc: dict[str, OidcClaims],
+    configured: None,
+    puts: dict[str, bytes],
+) -> None:
+    project = await _project(db_session)
+    older = await _event(
+        db_session, deployment_id=1, age=timedelta(hours=5), expected=["api"], sha="a" * 40
+    )
+    newer = await _event(
+        db_session, deployment_id=2, age=timedelta(hours=1), expected=["api"], sha="b" * 40
+    )
+    await db_session.commit()
+
+    first = await _upload(client, **{"X-Sbom-Deploy-Event": str(newer.id)})
+    late = await _upload(
+        client,
+        **{"X-Sbom-Deploy-Event": str(older.id), "X-Sbom-Digest": "sha256:" + "e" * 64},
+    )
+    assert first.status_code == 201
+    assert late.status_code == 201
+    links = {
+        row.document_id: row.is_current
+        for row in (await db_session.execute(select(SbomDocumentProjectDB))).scalars()
+    }
+    assert links[UUID(first.json()["document_id"])] is True
+    late_id = UUID(late.json()["document_id"])
+    assert late_id not in links or links[late_id] is False
+    assert await _count(db_session, SbomDocumentDB) == 2
+    assert project.id is not None
 
 
 async def test_failure_unknown_event_and_action_event(

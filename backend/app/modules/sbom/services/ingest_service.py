@@ -6,6 +6,7 @@ import re
 import zlib
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -75,6 +76,8 @@ class DeployTarget:
     workflow_run_url: str
     environment: str
     fidelity: str
+    event_id: UUID | None = None
+    deployed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,8 @@ def collector_target(claims: OidcClaims, event: SbomDeployEventDB, fidelity: str
         workflow_run_url=claims.workflow_run_url,
         environment=event.environment,
         fidelity=fidelity,
+        event_id=event.id,
+        deployed_at=event.deployed_at,
     )
 
 
@@ -285,12 +290,47 @@ async def _mark_current(
     )
 
 
+async def _superseded(
+    db: AsyncSession, document_id: UUID, project_id: UUID, target: DeployTarget, component: str
+) -> bool:
+    """True when the slot's current document belongs to a later deploy of the same repo.
+
+    A late collector upload for an older deploy must not displace a newer deploy's SBOM.
+    """
+    if target.deployed_at is None:
+        return False
+    newer_event = (
+        select(SbomDeployEventDB.id)
+        .where(
+            SbomDeployEventDB.repository_id == target.repository_id,
+            SbomDeployEventDB.environment == target.environment,
+            SbomDeployEventDB.commit_sha == SbomDocumentDB.commit_sha,
+            SbomDeployEventDB.deployed_at > target.deployed_at,
+        )
+        .exists()
+    )
+    found = await db.execute(
+        select(SbomDocumentDB.id)
+        .join(SbomDocumentProjectDB, SbomDocumentProjectDB.document_id == SbomDocumentDB.id)
+        .where(
+            SbomDocumentProjectDB.project_id == project_id,
+            SbomDocumentProjectDB.is_current.is_(True),
+            SbomDocumentDB.component == component,
+            SbomDocumentDB.environment == target.environment,
+            SbomDocumentDB.id != document_id,
+            newer_event,
+        )
+        .limit(1)
+    )
+    return found.first() is not None
+
+
 async def _duplicate(
     db: AsyncSession,
     document_id: UUID,
     project_ids: list[UUID],
     headers: SbomHeaders,
-    environment: str,
+    target: DeployTarget,
 ) -> IngestOutcome:
     """Re-run of a known deploy: make it current again where it no longer is.
 
@@ -309,6 +349,12 @@ async def _duplicate(
         .all()
     )
     restored = [pid for pid in project_ids if links.get(pid) is not True]
+    environment = target.environment
+    restored = [
+        pid
+        for pid in restored
+        if not await _superseded(db, document_id, pid, target, headers.component)
+    ]
     for project_id in restored:
         await _mark_current(db, document_id, project_id, headers.component, environment)
     if restored:
@@ -345,7 +391,7 @@ async def ingest(
     project_ids = sorted(p.id for p in resolved.projects)
     existing_id = await _existing_document_id(db, target, headers)
     if existing_id is not None:
-        return await _duplicate(db, existing_id, project_ids, headers, target.environment)
+        return await _duplicate(db, existing_id, project_ids, headers, target)
 
     document_id = uuid4()
     storage_key = storage.sbom_storage_key(target.repository_id, document_id)
@@ -381,10 +427,15 @@ async def ingest(
         raced_id = await _existing_document_id(db, target, headers)
         if raced_id is None:
             raise RuntimeError("sbom_document conflict without a matching row")
-        return await _duplicate(db, raced_id, project_ids, headers, target.environment)
+        return await _duplicate(db, raced_id, project_ids, headers, target)
 
     await _insert_components(db, document_id, parsed)
-    for project_id in project_ids:
+    current_ids = [
+        pid
+        for pid in project_ids
+        if not await _superseded(db, document_id, pid, target, headers.component)
+    ]
+    for project_id in current_ids:
         await _mark_current(db, document_id, project_id, headers.component, target.environment)
     await db.flush()
 
@@ -396,6 +447,8 @@ async def ingest(
         environment=target.environment,
         digest=headers.digest,
         commit_sha=target.commit_sha,
+        fidelity=target.fidelity,
+        event_id=str(target.event_id) if target.event_id else None,
         component_count=len(parsed.components),
         project_ids=[str(p) for p in project_ids],
     )

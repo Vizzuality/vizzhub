@@ -159,6 +159,7 @@ async def test_ingest_creates_document_components_and_current_link(
     assert doc is not None
     assert doc.repository_id == REPO_ID
     assert doc.component == "api"
+    assert doc.fidelity == "exact"
     assert doc.environment == "production"
     assert doc.digest == DIGEST_A
     assert doc.commit_sha == "c" * 40
@@ -180,6 +181,7 @@ async def test_ingest_creates_document_components_and_current_link(
     received = [kw for event, kw in env.events if event == "sbom_received"]
     assert received and received[0]["component_count"] == 11
     assert received[0]["repository"] == REPO
+    assert received[0]["fidelity"] == "exact"
 
 
 @pytest.mark.asyncio
