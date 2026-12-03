@@ -35,6 +35,7 @@ function hitKey(hit: SearchHit): string {
     hit.component,
     hit.environment,
     hit.source,
+    hit.image,
     hit.commit_sha,
     hit.purl ?? hit.package,
     hit.version,

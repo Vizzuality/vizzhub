@@ -70,12 +70,14 @@ function ExportControls({
   selected,
   onPdf,
   pdfBusy,
+  hasProduction,
 }: Readonly<{
   projectId: string;
   projectCode: string | null;
   selected: DocumentSummary;
   onPdf: () => void;
   pdfBusy: boolean;
+  hasProduction: boolean;
 }>): JSX.Element {
   const { run, isDownloading, error } = useDownload();
   const base = projectCode ?? projectId;
@@ -112,12 +114,12 @@ function ExportControls({
         type="button"
         size="sm"
         variant="outline"
-        disabled={isDownloading}
+        disabled={isDownloading || !hasProduction}
         onClick={downloadAll}
       >
         <Download className="w-4 h-4" /> All images (.zip)
       </Button>
-      <Button type="button" size="sm" disabled={pdfBusy} onClick={onPdf}>
+      <Button type="button" size="sm" disabled={pdfBusy || !hasProduction} onClick={onPdf}>
         <Download className="w-4 h-4" /> Download PDF
       </Button>
       {error && (
@@ -259,6 +261,7 @@ export default function ProjectSbom(): JSX.Element {
             projectCode={project.code}
             selected={selected}
             pdfBusy={preparing}
+            hasProduction={productionDocs.length > 0}
             onPdf={() => void preparePdf(productionDocs)}
           />
         )}

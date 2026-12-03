@@ -221,6 +221,14 @@ describe('ProjectSbom staging and platform', () => {
     environment_kind: 'staging',
   });
 
+  it('disables the PDF and ZIP downloads when there is no production document', async () => {
+    useDefaults([staging]);
+    renderPage(['sbom:view', 'sbom:export']);
+    expect(await screen.findByRole('button', { name: /Download PDF/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /All images/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /CycloneDX/ })).toBeEnabled();
+  });
+
   it('groups documents as Production then a collapsed Staging section', async () => {
     useDefaults([doc(), staging]);
     const user = userEvent.setup();
