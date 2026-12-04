@@ -50,7 +50,7 @@ Frontend: `cd frontend && npm test` / `npm run dev`
 ```
 app/
 ├── core/                  # Shared across all modules
-│   ├── api/               # auth, projects, admin_users, jobs, oauth, currencies, rates, deps.py
+│   ├── api/               # auth, projects, admin_users, jobs, oauth, currencies, rates, deps.py, internal (satellites)
 │   ├── models/            # Project, User, Job, OAuthToken, IntegrationSetting, ExchangeRate
 │   └── services/          # oauth_service, job_service, integration_token_service, exchange_rate_service
 ├── modules/
@@ -211,6 +211,9 @@ The Hub is a multi-module platform (scorecard, iso, tracker, capacity, sbom). Se
 - **Project creation invariants**: proposals only need name + code. Live gate (`_require_live_integrations` in `projects_v2.py`): a live project needs a `program_id`, a `project_manager_id` when billable, `jira_project_key` with `has_scorecard`, `github_repo` with `has_dependabot_alerts` (FE additionally requires a Slack channel). Gate fires on POST/PUT always, on PATCH only when the payload touches status or the integration fields — program/PM stay out of `LIVE_GATE_FIELDS` so portfolio unassign keeps working. New-project form defaults to `proposal`.
 - **Clients**: Copper is the client catalogue; VizzHub keeps only clients with projects. Clients have no active/inactive state: merging deletes the sources (their Copper link moves to the target first), and `DELETE /api/clients/unused` removes clients without projects. The Copper opportunity import recreates a client on demand, linked by `copper_company_id`.
 - **Project manager**: `project_manager_id` FK to `users.id` (SET NULL on delete). `project_manager_name` resolved via SQL join in list/detail responses. Use `_user_full_name_expr()` helper in `projects_v2.py` for the SQL name expression.
+- **Satellite access (`/api/internal/*`)**: machine callers (Cerebro) authenticate with service credentials (`vzh_svc_` prefix, SHA-256 hashed, scoped; `service_credential_service.py`, CLI `scripts/service_credentials.py`) via `require_service_scope(...)` in `internal_deps.py`. The path is served only by the internal ALB; the public ALB returns 404 and `internal.py` re-checks `raw_path` to close percent-encoded variants. Audit IP = rightmost `X-Forwarded-For` hop. Never log bearer values or GitHub response bodies.
+- **Project GitHub tokens**: resolved by `github_token_resolver.py` — Cerebro GitHub App installation token narrowed to the project's repo first, per-project token second (Fernet-encrypted, write-only from the back office, `projects:manage_secrets`), else 404 (502 if the App errors and no fallback). Every delivery writes `github_token_access_log`; tokens travel as `SecretStr`/masked reprs and Sentry runs with `include_local_variables=False`. A `github_repo` change logs `project_github_repo_changed`.
+- **MCP service identities**: tokens with `service=True` see only the read-only tool allowlist in `mcp_server/auth/service_access.py` (denylist wins, fail closed without identity), no EVM money in scorecard tools, no ISO registry rows. New MCP tools are hidden from services until added to the allowlist.
 - **Registry type descriptions**: Always fill `description` with a semantic, LLM-friendly text: (1) what it stores in plain language, (2) key fields/concepts tracked, (3) ISO clause reference. Never leave empty — required for MCP/LLM discoverability of generic JSONB registries.
 
 ## Database & Migrations
