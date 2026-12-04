@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/compo
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { CHART_COLORS } from '@/utils/chartUtils';
+import { getApiErrorDetail } from '@/utils/apiErrors';
 import type { HistoricalDataPoint } from '../../types';
 
 export type { HistoricalDataPoint } from '../../types';
@@ -247,21 +248,29 @@ export default function EditableMetricCard<T>({
   const [showTrend, setShowTrend] = useState(false);
   const [chartMode, setChartMode] = useState<ChartMode>('line');
   const [expanded, setExpanded] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const hasHistoricalData = Boolean(historicalData && historicalData.length > 1);
   const displayData = historicalData?.slice(-6);
 
   const handleStartEdit = (): void => {
     setForm(data ?? defaultFormState);
+    setSaveError(null);
     setIsEditing(true);
   };
 
   const handleSave = async (): Promise<void> => {
-    await onSave(form);
-    setIsEditing(false);
+    setSaveError(null);
+    try {
+      await onSave(form);
+      setIsEditing(false);
+    } catch (error) {
+      setSaveError(getApiErrorDetail(error, 'Could not save. Try again.'));
+    }
   };
 
   const handleCancel = (): void => {
+    setSaveError(null);
     setIsEditing(false);
     setForm(data ?? defaultFormState);
   };
@@ -388,6 +397,11 @@ export default function EditableMetricCard<T>({
               {isEditing ? (
                 <div className="space-y-4">
                   {renderEditForm(form, setForm)}
+                  {saveError && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {saveError}
+                    </p>
+                  )}
                   <div className="flex gap-2 pt-2">
                     <Button size="sm" onClick={handleSave} disabled={isPending}>
                       {isPending ? 'Saving...' : 'Save'}

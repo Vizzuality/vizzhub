@@ -81,20 +81,11 @@ function createMetricsMutation<T>(
 ) {
   return async (value: T): Promise<Metrics> => {
     const { start, end } = getPeriodDates(period);
+    // Only the edited field: the upsert keeps every field left out, and a finished project
+    // rejects any other field (400). sev1_incident is sent because it defaults to false.
     const metrics: MetricsCreate = {
       period_start: existingMetrics?.period_start ?? start,
       period_end: end,
-      evm_data: existingMetrics?.evm_data,
-      milestones: existingMetrics?.milestones,
-      jira_defects: existingMetrics?.jira_defects,
-      flow_metrics: existingMetrics?.flow_metrics,
-      github_metrics: existingMetrics?.github_metrics,
-      test_maturity: existingMetrics?.test_maturity,
-      architecture: existingMetrics?.architecture,
-      pm_satisfaction: existingMetrics?.pm_satisfaction,
-      client_survey: existingMetrics?.client_survey,
-      strategic_impact: existingMetrics?.strategic_impact,
-      governance_exceptions: existingMetrics?.governance_exceptions,
       sev1_incident: existingMetrics?.sev1_incident ?? false,
       [fieldName]: value,
     };

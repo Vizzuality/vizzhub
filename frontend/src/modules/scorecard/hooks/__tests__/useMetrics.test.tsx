@@ -318,9 +318,9 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         evm_data: evmData,
-        milestones: mockExistingMetrics.milestones,
-        jira_defects: mockExistingMetrics.jira_defects,
       });
+      expect(capturedBody).not.toHaveProperty('milestones');
+      expect(capturedBody).not.toHaveProperty('jira_defects');
     });
 
     it('creates EVM data when no existing metrics', async () => {
@@ -383,8 +383,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         milestones,
-        evm_data: mockExistingMetrics.evm_data,
       });
+      expect(capturedBody).not.toHaveProperty('evm_data');
     });
 
     it('creates milestones when no existing metrics', async () => {
@@ -441,8 +441,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         governance_exceptions: governanceExceptions,
-        evm_data: mockExistingMetrics.evm_data,
       });
+      expect(capturedBody).not.toHaveProperty('evm_data');
     });
 
     it('creates governance with zero exceptions', async () => {
@@ -499,8 +499,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         pm_satisfaction: pmSatisfaction,
-        evm_data: mockExistingMetrics.evm_data,
       });
+      expect(capturedBody).not.toHaveProperty('evm_data');
     });
 
     it('handles dash values for complaints', async () => {
@@ -563,8 +563,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         test_maturity: testMaturity,
-        evm_data: mockExistingMetrics.evm_data,
       });
+      expect(capturedBody).not.toHaveProperty('evm_data');
     });
 
     it('creates test maturity with partial values', async () => {
@@ -625,8 +625,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         architecture,
-        evm_data: mockExistingMetrics.evm_data,
       });
+      expect(capturedBody).not.toHaveProperty('evm_data');
     });
 
     it('creates architecture with all false values', async () => {
@@ -685,8 +685,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         strategic_impact: strategicImpact,
-        client_survey: mockExistingMetrics.client_survey,
       });
+      expect(capturedBody).not.toHaveProperty('client_survey');
     });
 
     it('creates strategic impact with low value', async () => {
@@ -775,8 +775,8 @@ describe('useMetrics', () => {
 
       expect(capturedBody).toMatchObject({
         client_survey: clientSurvey,
-        strategic_impact: mockExistingMetrics.strategic_impact,
       });
+      expect(capturedBody).not.toHaveProperty('strategic_impact');
     });
 
     it('creates client survey with partial values', async () => {
