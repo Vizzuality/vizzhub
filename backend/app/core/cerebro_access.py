@@ -108,6 +108,7 @@ NOT_GRANTED: tuple[str, ...] = (
     "mcp_oauth_refresh_tokens",
     "oauth_tokens",
     "oauth_states",
+    "service_credentials",
     # Private by design
     "anonymous_feedback",
     # Security and operations

@@ -21,3 +21,14 @@ Generates the playbook static site from local DB and serves it for browser previ
 python scripts/preview_playbook_export.py
 ```
 
+
+### service_credentials.py
+
+Manages machine credentials (`vzh_svc_...`) for service callers. The secret is printed once on `create` and `rotate`.
+
+```bash
+uv run python -m scripts.service_credentials create NAME --scope internal:projects:read
+uv run python -m scripts.service_credentials list
+uv run python -m scripts.service_credentials revoke NAME
+uv run python -m scripts.service_credentials rotate NAME
+```

@@ -26,6 +26,7 @@ from app.core.models.project import (
     ProjectUpdate,
 )
 from app.core.models.rate import Rate, RateCreate, RateDB
+from app.core.models.service_credential import ServiceCredentialDB
 from app.core.models.user import User, UserDB, UserPublic, UserUpdate
 
 __all__ = [
@@ -66,6 +67,7 @@ __all__ = [
     "Rate",
     "RateCreate",
     "RateDB",
+    "ServiceCredentialDB",
     "User",
     "UserDB",
     "UserPublic",
