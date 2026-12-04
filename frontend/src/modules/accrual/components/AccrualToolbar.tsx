@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  ExternalLink,
+  FileSpreadsheet,
   FoldHorizontal,
   Search,
   UnfoldHorizontal,
@@ -57,6 +59,9 @@ interface AccrualToolbarProps {
   readonly onToggleCollapsed?: () => void;
   readonly sort?: AccrualSort | null;
   readonly onSortChange?: (sort: AccrualSort) => void;
+  readonly onExport?: () => void;
+  readonly isExporting?: boolean;
+  readonly onOpenSheet?: () => void;
 }
 
 interface SortSelectorProps {
@@ -115,6 +120,9 @@ export function AccrualToolbar({
   onToggleCollapsed,
   sort,
   onSortChange,
+  onExport,
+  isExporting = false,
+  onOpenSheet,
 }: AccrualToolbarProps): JSX.Element {
   const { year_from, year_to, search } = filters;
 
@@ -231,6 +239,25 @@ export function AccrualToolbar({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {onExport && (
+        <Button variant="outline" size="sm" onClick={onExport} disabled={isExporting}>
+          <FileSpreadsheet className="mr-1 h-4 w-4" />
+          {isExporting ? 'Exporting…' : 'Export Excel'}
+        </Button>
+      )}
+
+      {onOpenSheet && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onOpenSheet}
+          title="Open the grid full-screen in a new window, without pinned columns"
+        >
+          <ExternalLink className="mr-1 h-4 w-4" />
+          New window
+        </Button>
+      )}
     </div>
   );
 }

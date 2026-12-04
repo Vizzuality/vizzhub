@@ -53,3 +53,11 @@ class BulkCellsRequest(BaseModel):
 class RedistributeRequest(BaseModel):
     force: bool = False
     include_frozen: bool = False
+
+
+class GridExportRequest(BaseModel):
+    """The lines on screen, in display order (search/filters/sort already applied)."""
+
+    year_from: int
+    year_to: int
+    line_ids: list[UUID] = Field(..., max_length=5000)

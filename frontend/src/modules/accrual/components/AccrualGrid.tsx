@@ -27,6 +27,9 @@ export interface AccrualGridProps {
   readonly sort?: AccrualSort | null;
   readonly onSort?: (key: string) => void;
   readonly onRateChange?: (lineId: string, rate: string | null) => void;
+  /** false = spreadsheet-style: only the header rows stick, everything scrolls sideways. */
+  readonly pinColumns?: boolean;
+  readonly maxHeight?: string;
 }
 
 export function AccrualGrid({
@@ -41,6 +44,8 @@ export function AccrualGrid({
   sort = null,
   onSort,
   onRateChange,
+  pinColumns = true,
+  maxHeight = 'calc(100vh - 120px)',
 }: AccrualGridProps): JSX.Element {
   const columns = useMemo(
     () =>
@@ -84,7 +89,9 @@ export function AccrualGrid({
   // The leading N columns (N = visible static columns) are pinned left. Their
   // left offsets are the running sum of the preceding sticky widths — derived
   // here rather than hardcoded, so hiding a column re-pins the rest correctly.
-  const stickyCount = visibleStaticIds.length;
+  const staticCount = visibleStaticIds.length;
+  const stickyCount = pinColumns ? staticCount : 0;
+  const stickyLabelClass = pinColumns ? 'sticky left-0 z-20' : '';
   const nameColIdx = visibleStaticIds.indexOf('name');
   const stickyOffsets = useMemo(() => {
     const offsets: number[] = [];
@@ -99,7 +106,7 @@ export function AccrualGrid({
   return (
     <div
       className="relative overflow-auto overscroll-x-contain rounded-lg border bg-card shadow-sm"
-      style={{ maxHeight: 'calc(100vh - 120px)' }}
+      style={{ maxHeight }}
       role="grid"
       aria-label="Accrual grid"
     >
@@ -121,9 +128,8 @@ export function AccrualGrid({
           {/* Totals row — pinned above the column headers */}
           <tr>
             <th
-              colSpan={stickyCount}
-              className="sticky left-0 z-20 border-b-2 bg-card px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
-              style={{ left: 0 }}
+              colSpan={staticCount}
+              className={`${stickyLabelClass} border-b-2 bg-card px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground`}
             >
               Totals (EUR)
             </th>
@@ -138,7 +144,7 @@ export function AccrualGrid({
           </tr>
           {/* Year group row */}
           <tr>
-            <th colSpan={stickyCount} className="sticky left-0 z-20 bg-grid-header" />
+            <th colSpan={staticCount} className={`${stickyLabelClass} bg-grid-header`} />
             {yearGroups.map(([year, count]) => (
               <th
                 key={year}
@@ -155,13 +161,14 @@ export function AccrualGrid({
               {headerGroup.headers.map((header) => {
                 const colIdx = header.index;
                 const isSticky = colIdx < stickyCount;
-                const isFirstMonth = colIdx === stickyCount;
+                const isFirstMonth = colIdx === staticCount;
+                let positionClass = 'border-l';
+                if (isSticky) positionClass = 'sticky z-20';
+                else if (colIdx < staticCount) positionClass = '';
                 return (
                   <th
                     key={header.id}
-                    className={`border-b bg-grid-header px-3 py-2 text-left text-[11px] font-semibold text-grid-header-foreground ${
-                      isSticky ? 'sticky z-20' : 'border-l'
-                    } ${isFirstMonth ? 'border-l-2 border-l-border' : ''}`}
+                    className={`border-b bg-grid-header px-3 py-2 text-left text-[11px] font-semibold text-grid-header-foreground ${positionClass} ${isFirstMonth ? 'border-l-2 border-l-border' : ''}`}
                     style={{
                       width: header.getSize(),
                       left: isSticky ? stickyOffsets[colIdx] : undefined,
@@ -179,15 +186,16 @@ export function AccrualGrid({
             <tr key={row.id} className="group transition-colors hover:bg-muted/40">
               {row.getVisibleCells().map((cell) => {
                 const colIdx = cell.column.getIndex();
+                const isStatic = colIdx < staticCount;
                 const isSticky = colIdx < stickyCount;
                 const isNameCol = colIdx === nameColIdx;
-                const isFirstMonth = colIdx === stickyCount;
+                const isFirstMonth = colIdx === staticCount;
                 return (
                   <td
                     key={cell.id}
                     className={`border-b align-middle ${
-                      isSticky ? 'sticky z-10 bg-card px-3 group-hover:bg-muted/40' : 'border-l p-0'
-                    } ${isNameCol ? 'max-w-0 overflow-hidden' : ''} ${
+                      isStatic ? 'bg-card px-3 group-hover:bg-muted/40' : 'border-l p-0'
+                    } ${isSticky ? 'sticky z-10' : ''} ${isNameCol ? 'max-w-0 overflow-hidden' : ''} ${
                       isFirstMonth ? 'border-l-2 border-l-border' : ''
                     }`}
                     style={{

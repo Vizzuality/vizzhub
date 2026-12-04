@@ -42,6 +42,18 @@ export const accrualApi = {
       const r = await api.get<AccrualGridResponse>('/accrual/grid', { params });
       return r.data;
     },
+    exportXlsx: async (
+      yearFrom: number,
+      yearTo: number,
+      lineIds: readonly string[],
+    ): Promise<Blob> => {
+      const r = await api.post(
+        '/accrual/grid/export',
+        { year_from: yearFrom, year_to: yearTo, line_ids: lineIds },
+        { responseType: 'blob' },
+      );
+      return r.data;
+    },
     patch: async (cellId: string, amount: string): Promise<AccrualCell> => {
       const r = await api.patch<AccrualCell>(`/accrual/cells/${cellId}`, { amount });
       return r.data;

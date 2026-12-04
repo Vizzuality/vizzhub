@@ -99,6 +99,21 @@ describe('AccrualGrid', () => {
     expect(headers.length).toBeGreaterThanOrEqual(8);
   });
 
+  it('pins the static columns by default', () => {
+    renderGrid();
+    const codeCell = screen.getByText('A.1', { selector: 'button, span' }).closest('td');
+    expect(codeCell).toHaveClass('sticky');
+  });
+
+  it('pins nothing but the header when pinColumns is off (sheet mode)', () => {
+    renderGrid({ pinColumns: false });
+    const pinned = screen
+      .getAllByRole('cell')
+      .filter((td) => td.classList.contains('sticky'));
+    expect(pinned).toHaveLength(0);
+    expect(screen.getByRole('columnheader', { name: /totals/i })).not.toHaveClass('sticky');
+  });
+
   it('shows each linked project as a link to its detail page', () => {
     renderGrid();
     const link = screen.getByRole('link', { name: 'A.1' });

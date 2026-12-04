@@ -56,7 +56,7 @@ import EntryDetail from './modules/devstack/pages/EntryDetail';
 import IsoDocs from './modules/iso-docs/pages/IsoDocs';
 import IsoNotesAdmin from './modules/iso-docs/pages/IsoNotesAdmin';
 import { Periods as AccrualPeriods } from './modules/accrual/pages/Periods';
-import { Accrual } from './modules/accrual/pages/Accrual';
+import { Accrual, AccrualSheet } from './modules/accrual/pages/Accrual';
 import { AccrualDashboard } from './modules/accrual/pages/Dashboard';
 import PortfolioClients from './modules/portfolio/pages/PortfolioClients';
 import ProjectPortfolio from './modules/portfolio/pages/ProjectPortfolio';
@@ -139,10 +139,22 @@ function AdminCoreRoutes(): JSX.Element {
   );
 }
 
+// Full-window accrual grid (no sidebar): same gates as /admin/accrual.
+function AccrualSheetRoute(): JSX.Element {
+  return (
+    <Route element={<PermissionRoute require={Action.ADMIN_USERS} />}>
+      <Route element={<PermissionRoute require={Action.ACCRUAL_VIEW} />}>
+        <Route path="/admin/accrual/sheet" element={<AccrualSheet />} />
+      </Route>
+    </Route>
+  );
+}
+
 function AppRoutes(): JSX.Element {
   if (BYPASS_AUTH) {
     return (
       <SentryRoutes>
+        {AccrualSheetRoute()}
         <Route element={<AppLayout />}>
           <Route path="/" element={<Landing />} />
           <Route element={<ProjectsHubLayout />}>
@@ -228,6 +240,7 @@ function AppRoutes(): JSX.Element {
     <SentryRoutes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoute />}>
+        {AccrualSheetRoute()}
         <Route element={<AppLayout />}>
           <Route path="/" element={<Landing />} />
           <Route element={<ProjectsHubLayout />}>

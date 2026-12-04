@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.modules.accrual.api import cells as cells_router
 from app.modules.accrual.api import dashboard as dashboard_router
+from app.modules.accrual.api import grid_export as grid_export_router
 from app.modules.accrual.api import lines as lines_router
 from app.modules.accrual.api import periods as periods_router
 
@@ -24,6 +25,10 @@ router.include_router(
 )
 router.include_router(
     cells_router.router,
+    tags=["accrual:cells"],
+)
+router.include_router(
+    grid_export_router.router,
     tags=["accrual:cells"],
 )
 router.include_router(
