@@ -1,11 +1,11 @@
 ---
 name: vizzhub-data-model
-description: Use this skill whenever querying VizzHub data through MCP tools — it describes the data model, module relationships, cross-module query patterns, and conventions needed to plan efficient tool calls. Trigger whenever the user asks about Vizzuality's projects, portfolio programs, team capacity, ISO compliance, scorecards, playbook articles, billing rates, conferences and events, or any operational data. Also trigger when a VizzHub MCP tool returns data and you need to interpret it or decide what to query next. Without this skill, you will waste tool calls discovering the schema by trial and error.
+description: Use this skill whenever querying VizzHub data through MCP tools — it describes the data model, module relationships, cross-module query patterns, and conventions needed to plan efficient tool calls. Trigger whenever the user asks about Vizzuality's projects, portfolio programs, team capacity, revenue accrual, ISO compliance, scorecards, playbook articles, billing rates, conferences and events, or any operational data. Also trigger when a VizzHub MCP tool returns data and you need to interpret it or decide what to query next. Without this skill, you will waste tool calls discovering the schema by trial and error.
 ---
 
 # VizzHub Data Model Guide
 
-VizzHub is Vizzuality's internal operations platform. It has 8 modules, each with its own MCP tools. This guide tells you how they fit together so you can plan queries efficiently.
+VizzHub is Vizzuality's internal operations platform. It has 10 modules, each with its own MCP tools. This guide tells you how they fit together so you can plan queries efficiently.
 
 ## Modules Overview
 
@@ -20,6 +20,7 @@ VizzHub is Vizzuality's internal operations platform. It has 8 modules, each wit
 | **Playbook** | Internal knowledge base articles | `slug` (string) |
 | **Events** | Conferences and events, who attends (role, cost) and total cost | `event_id` (UUID) |
 | **SBOM** | Software bill of materials per live project: packages and versions shipped in production | `project_id` (UUID) |
+| **Accrual** (admin only) | Revenue recognition: lines (contracts/budget lines) linked to projects, EUR per month | `line_id` (UUID) |
 
 ## How Modules Connect
 
@@ -143,6 +144,25 @@ Write tools (queued for human approval, like ISO/Playbook/Portfolio; gated `capa
 - Planner: weeks keyed by their Monday; default the next 13 weeks; percentages 0-200 (100 = full week, above 100 = overallocated)
 - `billable_pct` and `absence_pct` are on a 0-100 scale (e.g., 75.5 means 75.5% of time)
 - Users with `requires_project_reporting=false` or inactive users are excluded; the planner also excludes finished projects
+
+### Accrual (4 read tools + 6 write tools, admin only)
+
+Revenue recognition. A **line** is the recognition unit (an Excel contract line, a project's team budget, or a manual line), linked to 0..N tracker projects, with one EUR cell per month. Every tool requires the admin role (`*`); service identities never see them.
+
+**Dates — do not confuse them.** A line's `recognition_window` is when its revenue is recognised. It can differ from the project's tracker start/end dates by design (an Excel line's window is the CEO's forecast). Only `team_budget` lines derive their window from the project, so only they can be `derived_window_out_of_sync`. Never report a window/tracker-date difference on an excel or manual line as an error.
+
+**Frozen months.** Months before `open_period_start` belong to closed periods: their cells are frozen (recognised revenue) and no MCP write changes them.
+
+| Tool | Use for | Key params |
+|------|---------|------------|
+| `accrual_get_grid` | Lines with monthly EUR amounts, like the web grid | `year_from`, `year_to` (≤5 years), `search`, `issues_only`, `project_id` |
+| `accrual_get_line(line_id)` | One line: every cell (all years), `recognition_window` next to each project's `tracker_start_date`/`tracker_end_date` | `line_id` |
+| `accrual_find_inconsistencies` | Review list grouped by kind | `year` |
+| `accrual_get_summary(year)` | Dashboard KPIs and recognised vs forecast by month | `year` |
+
+`health` compares Σ of ALL the line's cells with `value_eur` (`warning` >5%, `critical` >20%). On excel lines a gap usually means "not fully scheduled", not an error. Inconsistency kinds: `scheduling_gap`, `derived_window_out_of_sync`, `unlinked_line`, `undated_line`, `cells_outside_window` (counted in totals but invisible in the grid), `data_quality_note`.
+
+Write tools (queued for human approval; target = line): `accrual_move_line(line_id, window_start, window_end)` moves the window (YYYY-MM) and the money with it (out-of-window cells deleted, value spread over the new window; fails if a frozen cell would be orphaned), `accrual_set_cells(line_id, amounts_eur)` sets months atomically as manual overrides (move money between months by setting both), `accrual_redistribute_line(line_id, force?)` spreads the value evenly over open months, `accrual_update_line(line_id, name?, value_eur?, value_orig?, rate?, clear_rate?)` (a rate change recomputes value_eur; a value_eur change alone does not move cells), `accrual_link_project` / `accrual_unlink_project`.
 
 ### ISO (5 tools)
 
@@ -302,6 +322,13 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 2. `capacity_get_planned(start, end)` → planned weekly allocation for the coming weeks; people with low weekly totals are available (filter with `fa="FE"`)
 3. Check `overallocated_weeks` before proposing someone already above 100%
 
+### "Why doesn't the accrual of project X add up?"
+
+1. `accrual_find_inconsistencies(year)` → candidate lines by kind; or `accrual_get_grid(..., project_id=X)`
+2. `accrual_get_line(line_id)` → every cell, frozen months, the window next to the tracker dates
+3. `tracker_get_project_detail(project_id)` / `tracker_get_project_invoices(project_id)` → budget, dates and invoicing to cross-check
+4. Propose the fix (`accrual_move_line`, `accrual_set_cells`...), show the queued summary and wait for the user's approval
+
 ### "Compare project X to the org average"
 
 1. `scorecard_get_project_scorecard(project_id)` → individual project scores
@@ -337,6 +364,7 @@ When presenting results, include direct links to the app so the user can navigat
 | Project SBOM | `/projects/{project_id}/sbom` | `url` from `sbom_*` results |
 | Admin users | `/admin/users` | — |
 | Admin user detail | `/admin/users/{user_id}` | `user_id` from Users |
+| Accrual grid | `/admin/accrual?search={code}&year_from=YYYY&year_to=YYYY` | line `code` from Accrual |
 | Global scores | `/admin/global-scores` | — |
 | Reporting periods | `/admin/tracker/periods` | — |
 | Admin invoices | `/admin/tracker/invoices` | — |

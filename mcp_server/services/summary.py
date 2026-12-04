@@ -7,6 +7,7 @@ Called at enqueue time to produce descriptions like
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -15,13 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.models.program import ProgramDB
 from app.core.models.project import ProjectDB
 from app.core.models.user import UserDB
-from app.core.sql_helpers import user_display_name_expr
 from app.core.services.content_version_service import ContentVersionService
+from app.core.sql_helpers import user_display_name_expr
+from app.modules.accrual.public import AccrualCellDB, AccrualLineDB
 from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.page_version import IsoDocVersionDB
 from app.modules.playbook.models.node import PlaybookNodeDB
 from app.modules.playbook.models.page_version import PlaybookPageVersionDB
-
 from mcp_server.handlers._shared import get_node_title
 
 _iso_versions = ContentVersionService(
@@ -380,6 +381,122 @@ async def _capacity_clear_assignment(
 
 
 # ---------------------------------------------------------------------------
+# Accrual generators
+# ---------------------------------------------------------------------------
+
+def _eur(value: object) -> str:
+    try:
+        return f"€{Decimal(str(value)):,.2f}"
+    except (InvalidOperation, ValueError):
+        return str(value)
+
+
+async def _accrual_line(session: AsyncSession, target: str | None) -> AccrualLineDB | None:
+    try:
+        return await session.get(AccrualLineDB, UUID(str(target)))
+    except ValueError:
+        return None
+
+
+def _accrual_label(line: AccrualLineDB | None, target: str | None) -> str:
+    if line is None:
+        return f"{target} (WARNING: line not found)"
+    code = f" ({line.excel_code})" if line.excel_code else ""
+    return f"**{line.name}**{code}"
+
+
+async def _accrual_move_line(session: AsyncSession, target: str | None, payload: dict) -> str:
+    line = await _accrual_line(session, target)
+    old = f"{line.window_start} → {line.window_end}" if line else "unknown"
+    return (
+        f"Move accrual line {_accrual_label(line, target)} from {old} to "
+        f"{payload.get('window_start')} → {payload.get('window_end')}: cells outside the new "
+        f"window are deleted and {_eur(line.value_eur) if line else 'its value'} is "
+        "redistributed over it"
+    )
+
+
+async def _accrual_set_cells(session: AsyncSession, target: str | None, payload: dict) -> str:
+    line = await _accrual_line(session, target)
+    cells = payload.get("cells") or {}
+    current: dict[str, Decimal] = {}
+    if line is not None:
+        rows = await session.execute(
+            select(AccrualCellDB.year, AccrualCellDB.month, AccrualCellDB.amount).where(
+                AccrualCellDB.line_id == line.id
+            )
+        )
+        current = {f"{y:04d}-{m:02d}": a for y, m, a in rows.all()}
+    changes = [
+        f"{month} {_eur(current.get(month, 0))} → {_eur(amount)}"
+        for month, amount in cells.items()
+    ]
+    shown = "; ".join(changes[:6]) + (f"; +{len(changes) - 6} more" if len(changes) > 6 else "")
+    old_total = sum((current.get(m, Decimal("0")) for m in cells), Decimal("0"))
+    new_total = sum((Decimal(str(a)) for a in cells.values()), Decimal("0"))
+    return (
+        f"Set {len(cells)} month(s) on accrual line {_accrual_label(line, target)}: {shown} "
+        f"(those months {_eur(old_total)} → {_eur(new_total)})"
+    )
+
+
+async def _accrual_redistribute_line(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    line = await _accrual_line(session, target)
+    scope = "overwriting manual overrides" if payload.get("force") else "keeping manual overrides"
+    value = _eur(line.value_eur) if line else "its value"
+    return (
+        f"Redistribute {value} of accrual line {_accrual_label(line, target)} evenly over "
+        f"the open months of its window ({scope}; frozen months untouched)"
+    )
+
+
+async def _accrual_update_line(session: AsyncSession, target: str | None, payload: dict) -> str:
+    line = await _accrual_line(session, target)
+    changes = []
+    for key in ("name", "value_eur", "value_orig", "rate"):
+        if key not in payload:
+            continue
+        before = getattr(line, key, None) if line else None
+        after = payload[key]
+        if key == "rate" and after is None:
+            changes.append(f"clear rate override (was {before})")
+        else:
+            changes.append(f"{key} {before} → {after}")
+    note = " (value_eur recomputed and open months redistributed)" if "rate" in payload else ""
+    return f"Update accrual line {_accrual_label(line, target)}: {', '.join(changes)}{note}"
+
+
+async def _accrual_project_link(
+    session: AsyncSession, target: str | None, payload: dict, verb: str,
+) -> str:
+    line = await _accrual_line(session, target)
+    try:
+        project = await session.get(ProjectDB, UUID(str(payload.get("project_id"))))
+    except ValueError:
+        project = None
+    project_label = (
+        f"**{project.code or project.name}** ({project.name})"
+        if project
+        else f"{payload.get('project_id')} (WARNING: project not found)"
+    )
+    preposition = "to" if verb == "Link" else "from"
+    line_label = _accrual_label(line, target)
+    return f"{verb} project {project_label} {preposition} accrual line {line_label}"
+
+
+async def _accrual_link_project(session: AsyncSession, target: str | None, payload: dict) -> str:
+    return await _accrual_project_link(session, target, payload, "Link")
+
+
+async def _accrual_unlink_project(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    return await _accrual_project_link(session, target, payload, "Unlink")
+
+
+# ---------------------------------------------------------------------------
 # Dispatch table
 # ---------------------------------------------------------------------------
 
@@ -403,6 +520,12 @@ _GENERATORS: dict[tuple[str, str], Generator] = {
     ("portfolio", "set_tags"): _portfolio_set_tags,
     ("capacity", "set_allocation"): _capacity_set_allocation,
     ("capacity", "clear_assignment"): _capacity_clear_assignment,
+    ("accrual", "move_line"): _accrual_move_line,
+    ("accrual", "set_cells"): _accrual_set_cells,
+    ("accrual", "redistribute_line"): _accrual_redistribute_line,
+    ("accrual", "update_line"): _accrual_update_line,
+    ("accrual", "link_project"): _accrual_link_project,
+    ("accrual", "unlink_project"): _accrual_unlink_project,
 }
 
 

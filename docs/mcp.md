@@ -1,6 +1,6 @@
 # MCP Server
 
-VizzHub exposes an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that allows Claude and other MCP clients to query operational data across all modules (ISO, Tracker, Scorecard, Capacity, Playbook, Users, Portfolio) directly from the database. 44 read-only tools, 19 write tools queued for human approval, and 3 approval tools.
+VizzHub exposes an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that allows Claude and other MCP clients to query operational data across all modules (ISO, Tracker, Scorecard, Capacity, Playbook, Users, Portfolio, Accrual) directly from the database. 48 read-only tools, 25 write tools queued for human approval, and 3 approval tools.
 
 ## Architecture
 
@@ -327,6 +327,23 @@ FUTURE. Sets the same weekly percentage for a person on a project over a range o
 FUTURE. Deletes a person's planned weeks on a project from `from_week` (default: the current week) onward. Earlier weeks are never touched. Gate: `capacity:manage`.
 
 **Parameters:** `user_id`, `project_id`, optional `from_week`.
+
+### Accrual (admin only)
+
+All accrual tools require the admin role (`*`). A line is the revenue-recognition unit; its `recognition_window` may differ from the tracker project's dates by design (only `team_budget` lines derive it from the project). Months before the open period are frozen and no MCP write changes them. Details in `docs/mcp/vizzhub-skill.md`.
+
+| Tool | Kind | Purpose |
+|------|------|---------|
+| `accrual_get_grid` | read | Lines with monthly EUR amounts for up to 5 years (`search`, `issues_only`, `project_id`) |
+| `accrual_get_line` | read | One line with every cell, its window and each project's tracker dates |
+| `accrual_find_inconsistencies` | read | Lines to review: scheduling gaps, derived windows out of sync, unlinked, undated, cells outside the window, data-quality notes |
+| `accrual_get_summary` | read | Dashboard KPIs and monthly recognised vs forecast |
+| `accrual_move_line` | write, queued | Move the window; cells follow (frozen orphans reject the move) |
+| `accrual_set_cells` | write, queued | Set months atomically as manual overrides |
+| `accrual_redistribute_line` | write, queued | Spread the value over open months (`force` overwrites overrides) |
+| `accrual_update_line` | write, queued | Name, value_eur, value_orig, FX rate override |
+| `accrual_link_project` | write, queued | Link a project to the line |
+| `accrual_unlink_project` | write, queued, destructive | Unlink a project (cells kept) |
 
 ### `playbook_get_tree`
 

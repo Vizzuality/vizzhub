@@ -773,49 +773,49 @@ async def test_grid_excel_line_never_flagged_dates_diverged(
 
 
 def test_line_health_ok_when_cells_match_value():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=Decimal("100"), sum_cells=Decimal("100"))
+    h = line_health(value_eur=Decimal("100"), sum_cells=Decimal("100"))
     assert h["status"] == "ok"
     assert h["diff_eur"] == "0.00"
     assert h["diff_pct"] == 0.0
 
 
 def test_line_health_warning_when_diff_above_5pct():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=Decimal("100"), sum_cells=Decimal("108"))
+    h = line_health(value_eur=Decimal("100"), sum_cells=Decimal("108"))
     assert h["status"] == "warning"
     assert h["diff_pct"] == 8.0
 
 
 def test_line_health_critical_when_diff_above_20pct():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=Decimal("100"), sum_cells=Decimal("125"))
+    h = line_health(value_eur=Decimal("100"), sum_cells=Decimal("125"))
     assert h["status"] == "critical"
     assert h["diff_pct"] == 25.0
 
 
 def test_line_health_no_data_when_value_zero():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=Decimal("0"), sum_cells=Decimal("0"))
+    h = line_health(value_eur=Decimal("0"), sum_cells=Decimal("0"))
     assert h["status"] == "no_data"
     assert h["diff_pct"] is None
 
 
 def test_line_health_no_data_when_value_none():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=None, sum_cells=Decimal("0"))
+    h = line_health(value_eur=None, sum_cells=Decimal("0"))
     assert h["status"] == "no_data"
 
 
 def test_line_health_critical_when_value_but_no_cells():
-    from app.modules.accrual.api.cells import _line_health
+    from app.modules.accrual.services.grid_service import line_health
 
-    h = _line_health(value_eur=Decimal("100"), sum_cells=Decimal("0"))
+    h = line_health(value_eur=Decimal("100"), sum_cells=Decimal("0"))
     assert h["status"] == "critical"
     assert h["diff_pct"] == 100.0
 

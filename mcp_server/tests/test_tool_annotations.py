@@ -33,6 +33,8 @@ EXPECTED: dict[str, dict[str, bool]] = {
     "get_pending_commands": {"readOnlyHint": True, "openWorldHint": False},
     "capacity_get_reported_overview": {"readOnlyHint": True, "openWorldHint": False},
     "capacity_get_planned": {"readOnlyHint": True, "openWorldHint": False},
+    "accrual_get_grid": {"readOnlyHint": True, "openWorldHint": False},
+    "accrual_find_inconsistencies": {"readOnlyHint": True, "openWorldHint": False},
     # Read exception — hits live Jira → open world
     "tracker_get_user_jira_issues": {"readOnlyHint": True, "openWorldHint": True},
     # Non-destructive writes
@@ -56,7 +58,13 @@ EXPECTED: dict[str, dict[str, bool]] = {
         "destructiveHint": False,
         "idempotentHint": False,
     },
+    "accrual_set_cells": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+    },
     # Destructive writes
+    "accrual_unlink_project": {"readOnlyHint": False, "destructiveHint": True},
     "capacity_plan_clear_assignment": {"readOnlyHint": False, "destructiveHint": True},
     "iso_delete_node": {"readOnlyHint": False, "destructiveHint": True},
     "playbook_delete_node": {"readOnlyHint": False, "destructiveHint": True},

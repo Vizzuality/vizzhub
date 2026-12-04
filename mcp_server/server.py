@@ -11,7 +11,7 @@ _SKILL_CONTENT = _SKILL_PATH.read_text(encoding="utf-8") if _SKILL_PATH.exists()
 
 _INSTRUCTIONS = """\
 **CRITICAL — HUMAN-IN-THE-LOOP FOR WRITES:** Write tools (iso_*, playbook_*, portfolio_*,
-capacity_plan_*) NEVER execute directly — they only queue a command and return a summary.
+capacity_plan_*, accrual write tools) NEVER execute directly — they only queue a command and return a summary.
 `approve_command` and `approve_all` are NOT shortcuts for the assistant to
 complete its task. They MUST ONLY be called AFTER the human user has seen
 the summary in chat and explicitly confirmed (e.g. "ok", "approve", "sí",
@@ -20,7 +20,7 @@ auto-approve to "be helpful". Do NOT loop approve_all on your own. If the
 user has not clearly confirmed, stop and ask. Auto-approving defeats the
 whole purpose of the queue.
 
-VizzHub is Vizzuality's internal operations hub with 10 modules:
+VizzHub is Vizzuality's internal operations hub with 11 modules:
 
 | Module | Key ID | Tools prefix |
 |--------|--------|-------------|
@@ -34,6 +34,7 @@ VizzHub is Vizzuality's internal operations hub with 10 modules:
 | Playbook | slug (string) | playbook_ |
 | DevStack | name (string) | devstack_ |
 | SBOM | project_id (UUID) | sbom_ |
+| Accrual (admin only) | line_id (UUID) | accrual_ |
 
 Key joins: user_id is the same UUID across Users, Capacity, and Tracker. \
 project_id is the same UUID across Tracker and Scorecard. A Portfolio program \
@@ -47,6 +48,13 @@ reporting periods), the FUTURE ONLY from the capacity planner \
 use the planner to describe what happened, nor reports to describe what will \
 happen. A month whose reporting period is not closed yet has no confirmed data. \
 Questions about availability, upcoming staffing or who is free go to the planner.
+
+Accrual (revenue recognition, admin only): a line is the recognition unit, linked to \
+0..N tracker projects by project_id, with EUR amounts per month. Its recognition window \
+can differ from the project's tracker dates by design; only team_budget lines derive it \
+from the project. Months before open_period_start are closed and frozen: no write tool \
+changes them. Investigate with accrual_find_inconsistencies, cross-check with tracker_* \
+(budget, dates, invoices), then propose accrual_move_line / accrual_set_cells.
 
 FA mapping (Capacity short codes → Users full names): \
 FE=Frontend Developer, BE=Backend Developer, Design=Designer, \
@@ -64,6 +72,7 @@ App URLs (base: https://hub.vizzuality.com):
 - Event: /events/{event_id}
 - Project SBOM: /projects/{project_id}/sbom
 - Admin user: /admin/users/{user_id}
+- Accrual grid: /admin/accrual (?search={code}&year_from=YYYY&year_to=YYYY)
 Always include full URLs in responses using IDs/slugs from tool results.
 
 Conventions:
@@ -156,6 +165,12 @@ def create_mcp_server(
 
     from mcp_server.tools.capacity_write import register_capacity_write_tools  # noqa: PLC0415
     register_capacity_write_tools(instance)
+
+    from mcp_server.tools.accrual import register_accrual_tools  # noqa: PLC0415
+    register_accrual_tools(instance)
+
+    from mcp_server.tools.accrual_write import register_accrual_write_tools  # noqa: PLC0415
+    register_accrual_write_tools(instance)
 
     from mcp_server.tools.commands import register_command_tools  # noqa: PLC0415
     register_command_tools(instance)

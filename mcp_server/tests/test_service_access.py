@@ -58,6 +58,8 @@ BLOCKED = {
     "portfolio_create_program",
     "capacity_plan_set_allocation",
     "iso_get_registry_rows",
+    "accrual_get_grid",
+    "accrual_move_line",
 }
 
 

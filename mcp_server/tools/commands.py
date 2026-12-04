@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 
 from app.core.permissions import Action
 from mcp_server.data.base import get_mcp_user, get_write_session
+from mcp_server.handlers import accrual as accrual_handler
 from mcp_server.handlers import capacity as capacity_handler
 from mcp_server.handlers import iso_docs as iso_handler
 from mcp_server.handlers import playbook as playbook_handler
@@ -24,6 +25,7 @@ _MODULE_PERMISSIONS = {
     "playbook": Action.PLAYBOOK_EDIT,
     "portfolio": Action.PORTFOLIO_MANAGE,
     "capacity": Action.CAPACITY_MANAGE,
+    "accrual": Action.ALL,
 }
 
 _MODULE_EXECUTORS = {
@@ -31,6 +33,7 @@ _MODULE_EXECUTORS = {
     "playbook": playbook_handler.execute,
     "portfolio": portfolio_handler.execute,
     "capacity": capacity_handler.execute,
+    "accrual": accrual_handler.execute,
 }
 
 
@@ -42,7 +45,7 @@ async def get_pending_commands(module: str | None = None) -> str:
 
     Args:
         module: Optional filter by module name ("iso_docs", "playbook",
-                "portfolio" or "capacity").
+                "portfolio", "capacity" or "accrual").
                 Omit to see all pending commands.
 
     Returns JSON array of pending commands with command_id, module,
@@ -162,7 +165,7 @@ async def approve_all(module: str | None = None) -> str:
 
     Args:
         module: Optional filter by module name ("iso_docs", "playbook",
-                "portfolio" or "capacity").
+                "portfolio", "capacity" or "accrual").
                 Omit to approve pending commands from all modules.
 
     Returns JSON with total counts and a per-command result list

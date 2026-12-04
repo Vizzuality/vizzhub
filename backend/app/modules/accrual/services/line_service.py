@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accrual.models.accrual_line import AccrualLineDB, LineSource
 from app.modules.accrual.models.accrual_line_project import AccrualLineProjectDB
+from app.modules.accrual.services import cell_service
 
 logger = structlog.get_logger()
 
@@ -114,3 +115,39 @@ async def unlink_project(db: AsyncSession, *, line_id: UUID, project_id: UUID) -
             "accrual_line_project_unlinked", line_id=str(line_id), project_id=str(project_id)
         )
     return bool(result.rowcount)
+
+
+_RATE_UNSET = object()
+
+
+async def apply_line_update(
+    db: AsyncSession,
+    *,
+    line_id: UUID,
+    fields: dict,
+    rate: Decimal | None | object = _RATE_UNSET,
+    include_frozen: bool = False,
+) -> AccrualLineDB | None:
+    """Patch a line and keep its cells consistent. Returns None if the line is missing.
+
+    A window change moves the money: out-of-window cells are deleted and ``value_eur``
+    is redistributed across the new window (``CellFrozenError`` if a frozen cell would
+    be orphaned, unless ``include_frozen``). Passing ``rate`` (None clears it) sets the
+    FX override, recomputes ``value_eur`` and redistributes the open months. Permission
+    for ``include_frozen`` is the caller's responsibility.
+    """
+    existing = await db.get(AccrualLineDB, line_id)
+    if existing is None:
+        return None
+    window_changed = (
+        "window_start" in fields and fields["window_start"] != existing.window_start
+    ) or ("window_end" in fields and fields["window_end"] != existing.window_end)
+
+    if fields:
+        await update_line(db, line_id=line_id, fields=fields)
+    if window_changed:
+        await cell_service.reconcile_line_window(db, line_id=line_id, include_frozen=include_frozen)
+    if rate is not _RATE_UNSET:
+        await cell_service.set_line_rate(db, line_id=line_id, rate=rate)
+    await db.refresh(existing)
+    return existing

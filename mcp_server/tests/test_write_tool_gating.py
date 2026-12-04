@@ -16,6 +16,14 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from mcp_server.data.base import override_mcp_user
+from mcp_server.tools.accrual_write import (
+    accrual_link_project,
+    accrual_move_line,
+    accrual_redistribute_line,
+    accrual_set_cells,
+    accrual_unlink_project,
+    accrual_update_line,
+)
 from mcp_server.tools.capacity_write import (
     capacity_plan_clear_assignment,
     capacity_plan_set_allocation,
@@ -79,6 +87,17 @@ WRITE_TOOLS: list[tuple[Callable[..., Any], str, dict[str, Any]]] = [
         {"user_id": "x", "project_id": "y", "percentage": 50, "start": "2099-01", "end": "2099-02"},
     ),
     (capacity_plan_clear_assignment, "capacity:manage", {"user_id": "x", "project_id": "y"}),
+    # Accrual write tools — admin only
+    (
+        accrual_move_line,
+        "\\*",
+        {"line_id": "00000000-0000-0000-0000-000000000000", "window_start": "2026-01", "window_end": "2026-02"},
+    ),
+    (accrual_set_cells, "\\*", {"line_id": "00000000-0000-0000-0000-000000000000", "amounts_eur": {"2026-01": 1}}),
+    (accrual_redistribute_line, "\\*", {"line_id": "00000000-0000-0000-0000-000000000000"}),
+    (accrual_update_line, "\\*", {"line_id": "00000000-0000-0000-0000-000000000000", "name": "x"}),
+    (accrual_link_project, "\\*", {"line_id": "00000000-0000-0000-0000-000000000000", "project_id": "00000000-0000-0000-0000-000000000000"}),
+    (accrual_unlink_project, "\\*", {"line_id": "00000000-0000-0000-0000-000000000000", "project_id": "00000000-0000-0000-0000-000000000000"}),
 ]
 
 

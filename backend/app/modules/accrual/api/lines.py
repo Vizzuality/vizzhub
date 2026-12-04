@@ -126,40 +126,20 @@ async def update_line(
     value_eur and redistributes the open months."""
     fields = payload.model_dump(exclude_unset=True)
     include_frozen = fields.pop("include_frozen", False)
-    rate_present = "rate" in fields
-    rate_value = fields.pop("rate", None)
+    rate_kwargs = {"rate": fields.pop("rate")} if "rate" in fields else {}
+    if include_frozen:
+        assert_permission(user, Action.ACCRUAL_PERIOD_MANAGE)
 
-    existing = await _get_line_or_404(db, line_id)
-    window_changed = (
-        "window_start" in fields and fields["window_start"] != existing.window_start
-    ) or ("window_end" in fields and fields["window_end"] != existing.window_end)
-
-    if fields:
-        line = await line_service.update_line(db, line_id=line_id, fields=fields)
-        if line is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_LINE_NOT_FOUND)
-    else:
-        line = existing
-
-    if window_changed:
-        if include_frozen:
-            assert_permission(user, Action.ACCRUAL_PERIOD_MANAGE)
-        try:
-            await cell_service.reconcile_line_window(
-                db, line_id=line_id, include_frozen=include_frozen
-            )
-        except cell_service.CellFrozenError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        if include_frozen:
-            logger.info(
-                "accrual_frozen_window_move",
-                line_id=str(line_id),
-                user_id=user.user_id,
-            )
-
-    if rate_present:
-        await cell_service.set_line_rate(db, line_id=line_id, rate=rate_value)
-        line = await _get_line_or_404(db, line_id)
+    try:
+        line = await line_service.apply_line_update(
+            db, line_id=line_id, fields=fields, include_frozen=include_frozen, **rate_kwargs
+        )
+    except cell_service.CellFrozenError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if line is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_LINE_NOT_FOUND)
+    if include_frozen:
+        logger.info("accrual_frozen_window_move", line_id=str(line_id), user_id=user.user_id)
 
     return await _serialize_line(db, line)
 
