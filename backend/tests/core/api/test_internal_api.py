@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -92,7 +93,7 @@ async def project(db_session: AsyncSession) -> ProjectDB:
 
 
 async def _with_token(db: AsyncSession, project: ProjectDB, expires_at: date | None) -> None:
-    await token_service.set_token(db, project.id, TOKEN, expires_at, None)
+    await token_service.set_token(db, project.id, SecretStr(TOKEN), expires_at, None)
     await db.commit()
 
 

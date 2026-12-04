@@ -1,7 +1,9 @@
+from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
 import structlog
+from pydantic import SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -12,6 +14,14 @@ from app.core.sql_helpers import user_display_name_expr
 from app.core.token_encryption import decrypt_token, encrypt_token
 
 logger = structlog.get_logger()
+
+
+@dataclass(frozen=True)
+class RevealedToken:
+    """Decrypted token; SecretStr keeps it out of reprs (Sentry frame locals, tracebacks)."""
+
+    token: SecretStr
+    expires_at: date | None
 
 
 async def get_status(db: AsyncSession, project_id: UUID) -> GithubTokenStatus | None:
@@ -36,14 +46,19 @@ async def get_status(db: AsyncSession, project_id: UUID) -> GithubTokenStatus | 
 
 
 async def set_token(
-    db: AsyncSession, project_id: UUID, token: str, expires_at: date | None, user_id: UUID
+    db: AsyncSession,
+    project_id: UUID,
+    token: SecretStr,
+    expires_at: date | None,
+    user_id: UUID,
 ) -> GithubTokenStatus:
     row = await db.get(ProjectGithubTokenDB, project_id)
     if row is None:
         row = ProjectGithubTokenDB(project_id=project_id, created_by=user_id)
         db.add(row)
-    row.token_encrypted = encrypt_token(token)
-    row.last4 = token[-4:]
+    # Unwrapped inline, never bound to a local, so no stack frame holds the plaintext.
+    row.token_encrypted = encrypt_token(token.get_secret_value())
+    row.last4 = token.get_secret_value()[-4:]
     row.expires_at = expires_at
     row.updated_by = user_id
     await db.flush()
@@ -78,9 +93,11 @@ async def delete_token(db: AsyncSession, project_id: UUID, user_id: UUID) -> str
     return last4
 
 
-async def reveal(db: AsyncSession, project_id: UUID) -> tuple[str, date | None] | None:
+async def reveal(db: AsyncSession, project_id: UUID) -> RevealedToken | None:
     """Decrypt the stored token. Only the internal service endpoint may call this."""
     row = await db.get(ProjectGithubTokenDB, project_id)
     if row is None:
         return None
-    return decrypt_token(row.token_encrypted), row.expires_at
+    return RevealedToken(
+        token=SecretStr(decrypt_token(row.token_encrypted)), expires_at=row.expires_at
+    )

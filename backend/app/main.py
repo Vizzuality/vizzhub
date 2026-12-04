@@ -71,14 +71,24 @@ def _sentry_before_send(
     return event
 
 
+def sentry_options() -> dict[str, Any]:
+    """Options shared by every sentry_sdk.init (tests reuse them to assert what is sent)."""
+    return {
+        "traces_sample_rate": 0.2,
+        "before_send": _sentry_before_send,
+        "send_default_pii": False,
+        # Frame locals can hold secrets (e.g. a project's GitHub token mid-request);
+        # stack traces are enough to debug, so never ship variable values.
+        "include_local_variables": False,
+    }
+
+
 if settings.sentry_dsn and settings.app_env != "development":
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
         environment=settings.app_env,
         release=settings.release or None,
-        traces_sample_rate=0.2,
-        before_send=_sentry_before_send,
-        send_default_pii=False,
+        **sentry_options(),
     )
 
 logger = structlog.get_logger()

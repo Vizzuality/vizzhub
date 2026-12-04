@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -210,8 +211,12 @@ async def test_reveal_returns_plaintext_and_expiry(
     db_session: AsyncSession, project: ProjectDB, admin_user: UserDB
 ):
     assert await service.reveal(db_session, project.id) is None
-    await service.set_token(db_session, project.id, TOKEN, date(2027, 6, 1), ADMIN_ID)
-    assert await service.reveal(db_session, project.id) == (TOKEN, date(2027, 6, 1))
+    await service.set_token(db_session, project.id, SecretStr(TOKEN), date(2027, 6, 1), ADMIN_ID)
+    revealed = await service.reveal(db_session, project.id)
+    assert revealed is not None
+    assert revealed.token.get_secret_value() == TOKEN
+    assert revealed.expires_at == date(2027, 6, 1)
+    assert TOKEN not in repr(revealed)
 
 
 @pytest.mark.parametrize("bad", ["ghp_test\n" + "x" * 5 + " " + "z" * 30, "ghp_testshort"])

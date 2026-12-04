@@ -211,7 +211,7 @@ async def get_project_github_token(
     revealed = await token_service.reveal(db, project_id)
     if revealed is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="token_not_configured")
-    token, expires_at = revealed
+    expires_at = revealed.expires_at
     expired = expires_at is not None and expires_at < date.today()
     db.add(
         GithubTokenAccessLogDB(
@@ -239,7 +239,7 @@ async def get_project_github_token(
         reason_length=len(reason),
     )
     response.headers["Cache-Control"] = "no-store"
-    return InternalGithubToken(token=token, expires_at=expires_at)
+    return InternalGithubToken(token=revealed.token.get_secret_value(), expires_at=expires_at)
 
 
 @router.post("/mcp-token", responses=AUTH_RESPONSES)

@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Index, String, Text, desc
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -65,7 +65,9 @@ class GithubTokenStatus(BaseModel):
 
 
 class GithubTokenUpdate(BaseModel):
-    token: str = Field(min_length=20, max_length=255)
+    # SecretStr masks the value in repr, so error reporters that dump frame locals
+    # (Sentry) never see the plaintext.
+    token: SecretStr = Field(min_length=20, max_length=255)
     expires_at: date | None = None
 
     @field_validator("token", mode="before")
@@ -75,7 +77,7 @@ class GithubTokenUpdate(BaseModel):
 
     @field_validator("token")
     @classmethod
-    def _no_whitespace(cls, value: str) -> str:
-        if any(ch.isspace() for ch in value):
+    def _no_whitespace(cls, value: SecretStr) -> SecretStr:
+        if any(ch.isspace() for ch in value.get_secret_value()):
             raise ValueError("token must not contain whitespace")
         return value
