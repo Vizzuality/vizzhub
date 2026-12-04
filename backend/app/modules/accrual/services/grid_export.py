@@ -95,6 +95,10 @@ def build_grid_workbook(grid: dict, line_ids: list[str]) -> Workbook:
         month_values = [_num(amounts.get((line_id, year, month))) for year, month in months]
         ws.append(_static_values(line) + month_values)
         for cell, fmt in zip(ws[ws.max_row], formats, strict=True):
+            # Line names/codes are user input: openpyxl stores "=..." as a formula,
+            # so force every text cell to a literal string (formula injection).
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
             cell.border = THIN_BORDER
             if fmt:
                 cell.number_format = fmt

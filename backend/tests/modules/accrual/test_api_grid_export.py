@@ -120,3 +120,28 @@ async def test_export_rejects_inverted_year_range(client: AsyncClient) -> None:
         json={"year_from": 2027, "year_to": 2026, "line_ids": []},
     )
     assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_export_writes_formula_like_names_as_text(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    line = await _make_line(
+        db_session,
+        name='=HYPERLINK("http://example.invalid","x")',
+        excel_code="+1+1",
+        window_start=date(2026, 1, 1),
+        window_end=date(2026, 12, 1),
+        cells=[(2026, 1, "100")],
+    )
+
+    resp = await client.post(
+        "/api/accrual/grid/export",
+        json={"year_from": 2026, "year_to": 2026, "line_ids": [str(line.id)]},
+    )
+
+    ws = load_workbook(BytesIO(resp.content)).active
+    assert ws["A2"].data_type == "s"
+    assert ws["B2"].data_type == "s"
+    assert ws["B2"].value == '=HYPERLINK("http://example.invalid","x")'
