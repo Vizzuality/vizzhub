@@ -157,7 +157,7 @@ resource "aws_secretsmanager_secret_version" "sbom_webhook" {
 # Cerebro with it; the value is set by hand in Secrets Manager, never in tfvars.
 resource "aws_secretsmanager_secret" "cerebro_github_app" {
   name        = "/${var.project_name}/${var.environment}/cerebro-github-app"
-  description = "Cerebro GitHub App id and private key for ${var.project_name}"
+  description = "Cerebro GitHub App credentials for ${var.project_name}. JSON: {\"app_id\": \"...\", \"private_key_b64\": \"<single-line base64 of the PEM, e.g. base64 -i key.pem | tr -d '\\n'>\"}"
 }
 
 resource "aws_secretsmanager_secret_version" "cerebro_github_app" {
