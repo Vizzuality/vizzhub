@@ -93,6 +93,11 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
     );
   };
 
+  const openConfirm = (): void => {
+    setRemoveError(null);
+    setConfirmOpen(true);
+  };
+
   const handleRemove = (e: React.MouseEvent): void => {
     e.preventDefault();
     setRemoveError(null);
@@ -120,10 +125,7 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
             {configured ? 'Replace' : 'Set token'}
           </Button>
           {configured && (
-            <Button type="button" variant="outline" size="sm" onClick={() => {
-                setRemoveError(null);
-                setConfirmOpen(true);
-              }}>
+            <Button type="button" variant="outline" size="sm" onClick={openConfirm}>
               Remove
             </Button>
           )}
