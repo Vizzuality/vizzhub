@@ -1,0 +1,216 @@
+"""Internal read API for service callers (Cerebro), authenticated with service credentials."""
+
+from datetime import date
+from typing import Annotated
+from uuid import UUID
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.api.deps import DBSession, limiter
+from app.core.api.internal_deps import ServiceCaller, require_service_scope, service_rate_key
+from app.core.models.project import ProjectDB, ProjectStatus
+from app.core.models.project_github_token import GithubTokenAccessLogDB
+from app.core.models.user import UserDB
+from app.core.services import project_github_token_service as token_service
+from app.core.services.service_credential_service import (
+    SCOPE_GITHUB_TOKEN_READ,
+    SCOPE_PROJECTS_READ,
+)
+from app.core.sql_helpers import user_display_name_expr
+from app.modules.sbom.public import project_sbom_snapshot
+
+logger = structlog.get_logger()
+
+router = APIRouter()
+
+DEFAULT_LIMIT = "60/minute"
+TOKEN_LIMIT = "30/minute"
+MAX_REASON_LENGTH = 500
+
+ProjectsReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_PROJECTS_READ))]
+TokenReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_GITHUB_TOKEN_READ))]
+
+
+class InternalProjectSummary(BaseModel):
+    id: UUID
+    name: str
+    code: str | None
+    status: str
+    github_repo: str | None
+
+
+class InternalProjectManager(BaseModel):
+    name: str
+    slack_user_id: str | None
+
+
+class InternalGithubTokenStatus(BaseModel):
+    configured: bool
+    expires_at: date | None
+
+
+class InternalProjectDetail(InternalProjectSummary):
+    jira_project_key: str | None
+    slack_channel_id: str | None
+    project_manager: InternalProjectManager | None
+    github_token: InternalGithubTokenStatus
+
+
+class InternalGithubToken(BaseModel):
+    token: str
+    expires_at: date | None
+
+
+def _log_call(caller: ServiceCaller, endpoint: str, project_id: UUID | None = None) -> None:
+    logger.info(
+        "internal_api_called",
+        caller=caller.name,
+        endpoint=endpoint,
+        project_id=str(project_id) if project_id else None,
+    )
+
+
+def _summary(project: ProjectDB) -> InternalProjectSummary:
+    return InternalProjectSummary(
+        id=project.id,
+        name=project.name,
+        code=project.code,
+        status=project.status,
+        github_repo=project.github_repo,
+    )
+
+
+async def _project_or_404(db: AsyncSession, project_id: UUID) -> ProjectDB:
+    project = await db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project_not_found")
+    return project
+
+
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    first_hop = forwarded.split(",")[0].strip()
+    if first_hop:
+        return first_hop[:64]
+    return request.client.host if request.client else None
+
+
+@router.get("/projects")
+@limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
+async def list_projects(
+    request: Request, db: DBSession, caller: ProjectsReader
+) -> list[InternalProjectSummary]:
+    _log_call(caller, "list_projects")
+    result = await db.execute(
+        select(ProjectDB)
+        .where(ProjectDB.status == ProjectStatus.LIVE.value, ProjectDB.github_repo.is_not(None))
+        .order_by(ProjectDB.name)
+    )
+    return [_summary(p) for p in result.scalars()]
+
+
+@router.get("/projects/{project_id}", responses={404: {"description": "project_not_found"}})
+@limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
+async def get_project(
+    request: Request, project_id: UUID, db: DBSession, caller: ProjectsReader
+) -> InternalProjectDetail:
+    _log_call(caller, "get_project", project_id)
+    project = await _project_or_404(db, project_id)
+    manager = None
+    if project.project_manager_id is not None:
+        row = (
+            await db.execute(
+                select(user_display_name_expr(UserDB), UserDB.slack_user_id).where(
+                    UserDB.id == project.project_manager_id
+                )
+            )
+        ).first()
+        if row is not None:
+            manager = InternalProjectManager(name=row[0], slack_user_id=row[1])
+    token_status = await token_service.get_status(db, project_id)
+    return InternalProjectDetail(
+        **_summary(project).model_dump(),
+        jira_project_key=project.jira_project_key,
+        slack_channel_id=project.slack_channel_id,
+        project_manager=manager,
+        github_token=InternalGithubTokenStatus(
+            configured=token_status is not None,
+            expires_at=token_status.expires_at if token_status else None,
+        ),
+    )
+
+
+@router.get("/projects/{project_id}/sbom", responses={404: {"description": "project_not_found"}})
+@limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
+async def get_project_sbom(
+    request: Request,
+    project_id: UUID,
+    db: DBSession,
+    caller: ProjectsReader,
+    component: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> dict:
+    _log_call(caller, "get_project_sbom", project_id)
+    await _project_or_404(db, project_id)
+    return await project_sbom_snapshot(db, project_id, component, page, page_size)
+
+
+@router.get(
+    "/projects/{project_id}/github-token",
+    responses={
+        400: {"description": "A reason of 1-500 characters is required"},
+        404: {"description": "project_not_found or token_not_configured"},
+        410: {"description": "token_expired"},
+    },
+)
+@limiter.limit(TOKEN_LIMIT, key_func=service_rate_key)
+async def get_project_github_token(
+    request: Request,
+    project_id: UUID,
+    response: Response,
+    db: DBSession,
+    caller: TokenReader,
+    reason: str = "",
+) -> InternalGithubToken:
+    _log_call(caller, "get_project_github_token", project_id)
+    reason = reason.strip()
+    if not reason or len(reason) > MAX_REASON_LENGTH:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_reason")
+    await _project_or_404(db, project_id)
+    revealed = await token_service.reveal(db, project_id)
+    if revealed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="token_not_configured")
+    token, expires_at = revealed
+    expired = expires_at is not None and expires_at < date.today()
+    db.add(
+        GithubTokenAccessLogDB(
+            project_id=project_id,
+            caller=caller.name,
+            reason=reason,
+            outcome="expired" if expired else "delivered",
+            ip=_client_ip(request),
+        )
+    )
+    # Persist the audit row before raising: the request session rolls back on errors.
+    await db.commit()
+    if expired:
+        logger.warning(
+            "project_github_token_expired",
+            project_id=str(project_id),
+            caller=caller.name,
+            expires_at=expires_at.isoformat() if expires_at else None,
+        )
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="token_expired")
+    logger.info(
+        "project_github_token_delivered",
+        project_id=str(project_id),
+        caller=caller.name,
+        reason=reason,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return InternalGithubToken(token=token, expires_at=expires_at)

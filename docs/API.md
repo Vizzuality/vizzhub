@@ -1251,6 +1251,34 @@ Platform services are also returned by `/sbom/search` (same scope rules as image
 
 ---
 
+## Internal API (service credentials)
+
+Read-only endpoints for machine callers (the Cerebro agent platform) under `/api/internal`.
+They do not accept user sessions: every request needs a service credential.
+
+```http
+Authorization: Bearer <service credential>
+```
+
+| Scope | Routes |
+|-------|--------|
+| `internal:projects:read` | `GET /projects`, `GET /projects/{id}`, `GET /projects/{id}/sbom` |
+| `internal:github_token:read` | `GET /projects/{id}/github-token?reason=...` |
+
+- `GET /api/internal/projects`: live projects with a GitHub repo, ordered by name (`id`, `name`, `code`, `status`, `github_repo`).
+- `GET /api/internal/projects/{id}`: summary plus `jira_project_key`, `slack_channel_id`, `project_manager` (`name`, `slack_user_id`) and `github_token` (`configured`, `expires_at`). No budgets, costs, rates or emails.
+- `GET /api/internal/projects/{id}/sbom?component=&page=1&page_size=100`: current SBOM documents with one page of components (`page_size` 1-500) and platform services. Same data as the MCP `sbom_get_project` tool, without the `url`.
+- `GET /api/internal/projects/{id}/github-token?reason=...`: returns `{token, expires_at}` with `Cache-Control: no-store`. `reason` (1-500 characters) is mandatory and recorded, together with the caller and client IP, in the access log. Rate limit 30/minute; the other routes 60/minute.
+
+| Status | `detail` | Meaning |
+|--------|----------|---------|
+| 400 | `invalid_reason` / validation error | Missing or oversized `reason`, bad query parameter |
+| 401 | `invalid_service_credential` | Missing, unknown or revoked credential |
+| 403 | `missing_scope` | Credential lacks the route's scope |
+| 404 | `project_not_found` / `token_not_configured` | Unknown project, or no token stored |
+| 410 | `token_expired` | Stored token is past its expiry date (audited, token not returned) |
+| 429 | | Rate limit exceeded |
+
 ## Rate Limiting
 
 Rate limiting is active on all endpoints using slowapi:

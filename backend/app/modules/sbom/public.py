@@ -3,6 +3,10 @@
 Other modules should import from here, never from SBOM internals.
 """
 
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.modules.sbom.schemas import (
     ComponentOut,
     CoverageRow,
@@ -23,6 +27,31 @@ from app.modules.sbom.services.query_service import (
 )
 from app.modules.sbom.services.spdx import cyclonedx_to_spdx
 
+
+async def project_sbom_snapshot(
+    session: AsyncSession,
+    project_id: UUID,
+    component: str | None,
+    page: int,
+    page_size: int,
+) -> dict:
+    """Current documents (each with one page of components) and manual platform services."""
+    documents = []
+    for summary in await get_project_current(session, project_id):
+        components = await list_components(
+            session, summary.id, search=component, page=page, page_size=page_size
+        )
+        documents.append(
+            {**summary.model_dump(mode="json"), "components": components.model_dump(mode="json")}
+        )
+    platform = await get_project_platform(session, project_id)
+    return {
+        "project_id": str(project_id),
+        "documents": documents,
+        "platform_services": [p.model_dump(mode="json") for p in platform],
+    }
+
+
 __all__ = [
     "ComponentOut",
     "CoverageRow",
@@ -37,6 +66,7 @@ __all__ = [
     "get_project_history",
     "get_project_platform",
     "list_components",
+    "project_sbom_snapshot",
     "sbom_project_scope",
     "search_packages",
 ]
