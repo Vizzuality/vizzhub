@@ -31,6 +31,12 @@ DEFAULT_LIMIT = "60/minute"
 TOKEN_LIMIT = "30/minute"
 MAX_REASON_LENGTH = 500
 
+AUTH_RESPONSES: dict[int | str, dict[str, str]] = {
+    401: {"description": "invalid_service_credential"},
+    403: {"description": "missing_scope"},
+    429: {"description": "Rate limit exceeded"},
+}
+
 ProjectsReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_PROJECTS_READ))]
 TokenReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_GITHUB_TOKEN_READ))]
 
@@ -93,13 +99,15 @@ async def _project_or_404(db: AsyncSession, project_id: UUID) -> ProjectDB:
 
 def _client_ip(request: Request) -> str | None:
     forwarded = request.headers.get("X-Forwarded-For", "")
-    first_hop = forwarded.split(",")[0].strip()
-    if first_hop:
-        return first_hop[:64]
+    # A single trusted proxy (the ALB) appends the real client IP, so only the last hop is
+    # trustworthy; earlier hops are whatever the caller sent.
+    last_hop = forwarded.split(",")[-1].strip()
+    if last_hop:
+        return last_hop[:64]
     return request.client.host if request.client else None
 
 
-@router.get("/projects")
+@router.get("/projects", responses=AUTH_RESPONSES)
 @limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
 async def list_projects(
     request: Request, db: DBSession, caller: ProjectsReader
@@ -113,7 +121,10 @@ async def list_projects(
     return [_summary(p) for p in result.scalars()]
 
 
-@router.get("/projects/{project_id}", responses={404: {"description": "project_not_found"}})
+@router.get(
+    "/projects/{project_id}",
+    responses={**AUTH_RESPONSES, 404: {"description": "project_not_found"}},
+)
 @limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
 async def get_project(
     request: Request, project_id: UUID, db: DBSession, caller: ProjectsReader
@@ -144,7 +155,10 @@ async def get_project(
     )
 
 
-@router.get("/projects/{project_id}/sbom", responses={404: {"description": "project_not_found"}})
+@router.get(
+    "/projects/{project_id}/sbom",
+    responses={**AUTH_RESPONSES, 404: {"description": "project_not_found"}},
+)
 @limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
 async def get_project_sbom(
     request: Request,
@@ -163,6 +177,7 @@ async def get_project_sbom(
 @router.get(
     "/projects/{project_id}/github-token",
     responses={
+        **AUTH_RESPONSES,
         400: {"description": "A reason of 1-500 characters is required"},
         404: {"description": "project_not_found or token_not_configured"},
         410: {"description": "token_expired"},
@@ -210,7 +225,7 @@ async def get_project_github_token(
         "project_github_token_delivered",
         project_id=str(project_id),
         caller=caller.name,
-        reason=reason,
+        reason_length=len(reason),
     )
     response.headers["Cache-Control"] = "no-store"
     return InternalGithubToken(token=token, expires_at=expires_at)

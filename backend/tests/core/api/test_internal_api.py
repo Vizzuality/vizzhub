@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import TokenData, get_current_user
+from app.core.auth import create_access_token
 from app.core.models.project import ProjectDB, ProjectStatus
 from app.core.models.project_github_token import GithubTokenAccessLogDB
 from app.core.models.user import UserDB
@@ -21,7 +21,6 @@ from app.core.services.service_credential_service import (
     create_credential,
     revoke,
 )
-from app.main import app
 from app.modules.sbom.models import (
     SbomComponentDB,
     SbomDocumentDB,
@@ -207,7 +206,7 @@ async def test_github_token_delivered_and_audited(service_client, db_session, pr
     response = await service_client.get(
         f"/api/internal/projects/{project.id}/github-token",
         params={"reason": " job-123 "},
-        headers={"X-Forwarded-For": "198.51.100.7, 10.0.0.1"},
+        headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.7"},
     )
     assert response.status_code == 200
     assert response.json()["token"] == TOKEN
@@ -217,7 +216,7 @@ async def test_github_token_delivered_and_audited(service_client, db_session, pr
         "cerebro",
         "job-123",
         "delivered",
-        "198.51.100.7",
+        "203.0.113.7",
     )
     assert row.project_id == project.id
 
@@ -230,7 +229,7 @@ async def test_github_token_ip_falls_back_to_client_host(
         f"/api/internal/projects/{project.id}/github-token", params={"reason": "r"}
     )
     (row,) = await _audit_rows(db_session)
-    assert row.ip
+    assert row.ip == "127.0.0.1"
 
 
 @pytest.mark.parametrize("reason", [None, "", "   ", "x" * 501])
@@ -328,15 +327,14 @@ async def test_token_not_in_logs(service_client, db_session, project, caplog) ->
     assert TOKEN not in caplog.text
 
 
-async def test_user_session_cookie_is_not_accepted(client, project) -> None:
-    async def admin() -> TokenData:
-        return TokenData(
-            user_id=str(uuid4()), email="a@test.com", roles=["admin"], permissions=["*"]
-        )
-
-    app.dependency_overrides[get_current_user] = admin
-    try:
-        response = await client.get(f"/api/internal/projects/{project.id}")
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
-    assert response.status_code == 401
+async def test_user_session_jwt_is_not_accepted(client, project) -> None:
+    jwt = create_access_token(
+        {"sub": str(uuid4()), "user_id": str(uuid4()), "email": "a@test.com", "roles": ["admin"]}
+    )
+    for kwargs in (
+        {"headers": {"Authorization": f"Bearer {jwt}"}},
+        {"cookies": {"access_token": jwt}},
+    ):
+        response = await client.get(f"/api/internal/projects/{project.id}", **kwargs)
+        assert response.status_code == 401
+        assert response.json()["detail"] == "invalid_service_credential"
