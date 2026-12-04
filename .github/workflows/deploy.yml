@@ -259,6 +259,8 @@ jobs:
           MCP_OAUTH_CLIENT_ID=$(echo $MCP | jq -r '.client_id')
           MCP_OAUTH_CLIENT_SECRET=$(echo $MCP | jq -r '.client_secret')
           SBOM_ALLOWED_OWNER_IDS=[305994]
+          SBOM_COLLECTOR_REPOSITORY_ID=1483342646
+          SBOM_COLLECTOR_WORKFLOW_REF=Vizzuality/sbom-collector/.github/workflows/collect.yml@refs/heads/main
           SBOM_GITHUB_WEBHOOK_SECRET=$(echo $SBOM | jq -r '.secret')
           LOG_FORMAT=json
           LOG_LEVEL=INFO
