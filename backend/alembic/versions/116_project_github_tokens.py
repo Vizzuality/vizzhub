@@ -33,7 +33,7 @@ def upgrade() -> None:
         """
         CREATE TABLE IF NOT EXISTS github_token_access_log (
             id BIGSERIAL PRIMARY KEY,
-            project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
             caller VARCHAR(64) NOT NULL,
             reason VARCHAR(500) NOT NULL,
             outcome VARCHAR(20) NOT NULL,

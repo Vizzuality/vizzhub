@@ -188,7 +188,7 @@ async def test_logs_never_contain_token(
     assert "project_github_token_deleted" in caplog.text
 
 
-async def test_project_delete_cascades(
+async def test_project_delete_drops_token_keeps_audit(
     admin_client: AsyncClient, db_session: AsyncSession, project: ProjectDB
 ):
     await admin_client.put(_url(project), json={"token": TOKEN})
@@ -202,9 +202,14 @@ async def test_project_delete_cascades(
     await db_session.commit()
     await db_session.execute(text("DELETE FROM projects WHERE id = :p"), {"p": project.id})
     await db_session.commit()
-    for table in ("project_github_tokens", "github_token_access_log"):
-        count = (await db_session.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one()
-        assert count == 0
+    tokens = (
+        await db_session.execute(text("SELECT count(*) FROM project_github_tokens"))
+    ).scalar_one()
+    assert tokens == 0
+    audit = (
+        await db_session.execute(text("SELECT project_id, caller FROM github_token_access_log"))
+    ).all()
+    assert [tuple(row) for row in audit] == [(None, "cerebro")]
 
 
 async def test_reveal_returns_plaintext_and_expiry(
