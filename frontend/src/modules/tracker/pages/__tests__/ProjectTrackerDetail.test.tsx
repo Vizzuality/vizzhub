@@ -149,7 +149,7 @@ describe('ProjectTrackerDetail', () => {
 
     const select = screen.getByLabelText('Period');
     await user.selectOptions(select, 'period-1');
-    expect(select).toHaveValue('period-1');
+    await waitFor(() => expect(select).toHaveValue('period-1'));
   });
 
   it('does not render the inline Back button', async () => {

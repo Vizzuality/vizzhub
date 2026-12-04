@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/core/hooks/queryKeys';
 import { trackerApi } from '../services/tracker';
 import type { ProjectSettingsUpdate } from '../types/tracker';
@@ -16,6 +16,8 @@ export function useProjectReportParts(projectId: string, periodId?: string) {
     queryKey: queryKeys.tracker.projectCosts.parts(projectId, periodId),
     queryFn: () => trackerApi.getProjectReportParts(projectId, periodId),
     enabled: !!projectId,
+    // Keep the page (and its period select) mounted while another period loads.
+    placeholderData: keepPreviousData,
   });
 }
 
