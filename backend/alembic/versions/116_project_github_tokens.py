@@ -37,6 +37,7 @@ def upgrade() -> None:
             caller VARCHAR(64) NOT NULL,
             reason VARCHAR(500) NOT NULL,
             outcome VARCHAR(20) NOT NULL,
+            source VARCHAR(20) NOT NULL DEFAULT 'project_token',
             ip VARCHAR(64),
             accessed_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )

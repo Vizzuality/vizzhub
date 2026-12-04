@@ -51,6 +51,10 @@ class GithubTokenAccessLogDB(Base):
     caller: Mapped[str] = mapped_column(String(64), nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
     outcome: Mapped[str] = mapped_column(String(20), nullable=False)
+    # "app" (Cerebro GitHub App installation token) or "project_token".
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="project_token", server_default="project_token"
+    )
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     accessed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

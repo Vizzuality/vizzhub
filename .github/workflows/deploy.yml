@@ -224,6 +224,7 @@ jobs:
           GRAFANA=$(aws secretsmanager get-secret-value --secret-id /hub/prod/grafana-cloud --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           MCP=$(aws secretsmanager get-secret-value --secret-id /hub/prod/mcp-oauth --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           SBOM=$(aws secretsmanager get-secret-value --secret-id /hub/prod/sbom-webhook --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
+          CEREBRO_APP=$(aws secretsmanager get-secret-value --secret-id /hub/prod/cerebro-github-app --query SecretString --output text --region AWS_REGION_PLACEHOLDER)
           cat > .env.alloy << EOF
           GRAFANA_API_TOKEN=$(echo $GRAFANA | jq -r '.api_token')
           GRAFANA_PROMETHEUS_USERNAME=$(echo $GRAFANA | jq -r '.prometheus_username')
@@ -262,6 +263,8 @@ jobs:
           SBOM_COLLECTOR_REPOSITORY_ID=1483342646
           SBOM_COLLECTOR_WORKFLOW_REF=Vizzuality/sbom-collector/.github/workflows/collect.yml@refs/heads/main
           SBOM_GITHUB_WEBHOOK_SECRET=$(echo $SBOM | jq -r '.secret')
+          CEREBRO_GITHUB_APP_ID=$(echo $CEREBRO_APP | jq -r '.app_id')
+          CEREBRO_GITHUB_APP_PRIVATE_KEY_B64=$(echo $CEREBRO_APP | jq -r '.private_key_b64')
           LOG_FORMAT=json
           LOG_LEVEL=INFO
           APP_ENV=production

@@ -1,9 +1,11 @@
 """Internal read API for service callers (Cerebro), authenticated with service credentials."""
 
+from collections.abc import AsyncGenerator
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
@@ -17,6 +19,16 @@ from app.core.models.project import ProjectDB, ProjectStatus
 from app.core.models.project_github_token import GithubTokenAccessLogDB
 from app.core.models.user import UserDB
 from app.core.services import project_github_token_service as token_service
+from app.core.services.github_app_client import (
+    GITHUB_TIMEOUT_SECONDS,
+    GithubAppClient,
+    cerebro_app_client,
+)
+from app.core.services.github_token_resolver import (
+    GithubUnavailableError,
+    TokenSource,
+    resolve_github_token,
+)
 from app.core.services.service_credential_service import (
     SCOPE_GITHUB_TOKEN_READ,
     SCOPE_MCP_READ,
@@ -88,7 +100,9 @@ class InternalProjectDetail(InternalProjectSummary):
 
 class InternalGithubToken(BaseModel):
     token: str
-    expires_at: date | None
+    # A datetime for App installation tokens (1 h), a date (or none) for project tokens.
+    expires_at: datetime | date | None
+    source: TokenSource
 
 
 class InternalMcpToken(BaseModel):
@@ -121,6 +135,15 @@ async def _project_or_404(db: AsyncSession, project_id: UUID) -> ProjectDB:
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project_not_found")
     return project
+
+
+async def get_cerebro_app_client() -> AsyncGenerator[GithubAppClient | None]:
+    """Per-request App client; None when the Cerebro App is not configured."""
+    async with httpx.AsyncClient(timeout=GITHUB_TIMEOUT_SECONDS) as http:
+        yield cerebro_app_client(http)
+
+
+CerebroApp = Annotated[GithubAppClient | None, Depends(get_cerebro_app_client)]
 
 
 def _client_ip(request: Request) -> str | None:
@@ -211,6 +234,7 @@ async def get_project_sbom(
         400: {"description": "A reason of 1-500 characters is required"},
         404: {"description": "project_not_found or token_not_configured"},
         410: {"description": "token_expired"},
+        502: {"description": "github_unavailable"},
     },
 )
 @limiter.limit(TOKEN_LIMIT, key_func=service_rate_key)
@@ -220,28 +244,45 @@ async def get_project_github_token(
     response: Response,
     db: DBSession,
     caller: TokenReader,
+    app_client: CerebroApp,
     reason: str = "",
 ) -> InternalGithubToken:
     _log_call(caller, "get_project_github_token", project_id)
     reason = reason.strip()
     if not reason or len(reason) > MAX_REASON_LENGTH:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_reason")
-    await _project_or_404(db, project_id)
-    revealed = await token_service.reveal(db, project_id)
-    if revealed is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="token_not_configured")
-    expires_at = revealed.expires_at
-    expired = expires_at is not None and expires_at < date.today()
-    db.add(
-        GithubTokenAccessLogDB(
-            project_id=project_id,
-            caller=caller.name,
-            reason=reason,
-            outcome="expired" if expired else "delivered",
-            ip=_client_ip(request),
+    project = await _project_or_404(db, project_id)
+
+    def audit(outcome: str, source: TokenSource) -> None:
+        db.add(
+            GithubTokenAccessLogDB(
+                project_id=project_id,
+                caller=caller.name,
+                reason=reason,
+                outcome=outcome,
+                source=source,
+                ip=_client_ip(request),
+            )
         )
+
+    try:
+        resolved = await resolve_github_token(db, project, app_client)
+    except GithubUnavailableError:
+        audit("failed", "app")
+        # Persist the audit row before raising: the request session rolls back on errors.
+        await db.commit()
+        logger.error("github_token_unavailable", project_id=str(project_id), caller=caller.name)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="github_unavailable"
+        ) from None
+    if resolved is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="token_not_configured")
+    expires_at = resolved.expires_at
+    # Only per-project tokens carry a user-set expiry date; App tokens are freshly minted.
+    expired = (
+        resolved.source == "project_token" and expires_at is not None and expires_at < date.today()
     )
-    # Persist the audit row before raising: the request session rolls back on errors.
+    audit("expired" if expired else "delivered", resolved.source)
     await db.commit()
     if expired:
         logger.warning(
@@ -255,10 +296,11 @@ async def get_project_github_token(
         "project_github_token_delivered",
         project_id=str(project_id),
         caller=caller.name,
+        source=resolved.source,
         reason_length=len(reason),
     )
     response.headers["Cache-Control"] = "no-store"
-    return InternalGithubToken(token=revealed.token.get_secret_value(), expires_at=expires_at)
+    return InternalGithubToken(token=resolved.token, expires_at=expires_at, source=resolved.source)
 
 
 @router.post(

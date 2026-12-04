@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     sbom_collector_repository_id: int = 0
     sbom_collector_workflow_ref: str = ""
 
+    # Cerebro GitHub App: VizzHub mints narrowed installation tokens for Cerebro.
+    # The private key is the PEM base64-encoded on one line, so it fits in .env.
+    cerebro_github_app_id: str = ""
+    cerebro_github_app_private_key_b64: str = ""
+
     # Google Workspace Admin SDK (ISO module)
     google_workspace_client_id: str = ""
     google_workspace_client_secret: str = ""

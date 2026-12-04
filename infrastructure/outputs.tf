@@ -86,6 +86,8 @@ output "secrets_arns" {
     jira_oauth   = aws_secretsmanager_secret.jira_oauth.arn
     mcp_oauth    = aws_secretsmanager_secret.mcp_oauth.arn
     sbom_webhook = aws_secretsmanager_secret.sbom_webhook.arn
+
+    cerebro_github_app = aws_secretsmanager_secret.cerebro_github_app.arn
   }
 }
 

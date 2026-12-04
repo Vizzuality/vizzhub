@@ -1272,7 +1272,9 @@ Authorization: Bearer <service credential>
 - `GET /api/internal/projects`: live projects with a GitHub repo, ordered by name (`id`, `name`, `code`, `status`, `github_repo`).
 - `GET /api/internal/projects/{id}`: summary plus `jira_project_key`, `slack_channel_id`, `project_manager` (`name`, `slack_user_id`) and `github_token` (`configured`, `expires_at`). No budgets, costs, rates or emails.
 - `GET /api/internal/projects/{id}/sbom?component=&page=1&page_size=100`: current SBOM documents with one page of components (`page_size` 1-500) and platform services. Same data as the MCP `sbom_get_project` tool, without the `url`.
-- `GET /api/internal/projects/{id}/github-token?reason=...`: returns `{token, expires_at}` with `Cache-Control: no-store`. `reason` (1-500 characters) is mandatory and recorded, together with the caller and client IP, in the access log. Rate limit 30/minute; the other routes 60/minute.
+- `GET /api/internal/projects/{id}/github-token?reason=...`: returns `{token, expires_at, source}` with `Cache-Control: no-store`. `reason` (1-500 characters) is mandatory and recorded, together with the caller, client IP and token source, in the access log. Rate limit 30/minute; the other routes 60/minute.
+  - Resolution order: (1) when the Cerebro GitHub App is installed on the project's `github_repo`, a fresh installation token narrowed to that one repo (Contents, Pull requests and Actions write; Metadata and Dependabot alerts read), `source: "app"`, `expires_at` an ISO datetime about 1 h ahead; (2) else the per-project token, `source: "project_token"`, `expires_at` its stored date or `null`; (3) else 404 `token_not_configured`.
+  - A GitHub error while minting falls back to the per-project token; without one the answer is 502 `github_unavailable` (audited as `failed`).
 
 | Status | `detail` | Meaning |
 |--------|----------|---------|
@@ -1280,7 +1282,8 @@ Authorization: Bearer <service credential>
 | 401 | `invalid_service_credential` | Missing, unknown or revoked credential |
 | 403 | `missing_scope` | Credential lacks the route's scope |
 | 404 | `project_not_found` / `token_not_configured` | Unknown project, or no token stored |
-| 410 | `token_expired` | Stored token is past its expiry date (audited, token not returned) |
+| 410 | `token_expired` | Stored per-project token is past its expiry date (audited, token not returned) |
+| 502 | `github_unavailable` | GitHub failed while minting the App token and no per-project token exists (audited) |
 | 429 | | Rate limit exceeded |
 
 ## Rate Limiting

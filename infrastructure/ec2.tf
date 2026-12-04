@@ -89,7 +89,8 @@ resource "aws_iam_role_policy" "ec2_secrets" {
           aws_secretsmanager_secret.jira_oauth.arn,
           aws_secretsmanager_secret.grafana_cloud.arn,
           aws_secretsmanager_secret.mcp_oauth.arn,
-          aws_secretsmanager_secret.sbom_webhook.arn
+          aws_secretsmanager_secret.sbom_webhook.arn,
+          aws_secretsmanager_secret.cerebro_github_app.arn
         ]
       }
     ]

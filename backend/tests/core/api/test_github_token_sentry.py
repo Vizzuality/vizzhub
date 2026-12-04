@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import AsyncGenerator, Generator
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -15,10 +15,12 @@ from sentry_sdk.envelope import Envelope
 from sentry_sdk.transport import Transport
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.api.internal import get_cerebro_app_client
 from app.core.auth import TokenData, get_current_user
 from app.core.models.project import ProjectDB, ProjectStatus
 from app.core.models.user import UserDB
 from app.core.services import project_github_token_service as token_service
+from app.core.services.github_app_client import InstallationToken
 from app.core.services.service_credential_service import SCOPE_GITHUB_TOKEN_READ, create_credential
 from app.database import get_db
 from app.main import app, sentry_options
@@ -27,6 +29,7 @@ from tests.conftest import DEFAULT_PROGRAM_ID
 pytestmark = pytest.mark.asyncio
 
 TOKEN = "ghp_test" + "s" * 32
+APP_TOKEN = "ghs_test" + "t" * 32
 ADMIN_ID = "00000000-0000-0000-0000-0000000000a1"
 
 
@@ -180,5 +183,39 @@ async def test_internal_app_frames_hold_no_plaintext_with_locals_on(
     await _get_failing_after_reveal(raw_client, db_session, project, monkeypatch)
     sentry_sdk.flush()
     app_vars = _app_frame_vars(transport.events)
-    assert any("revealed" in v for v in app_vars), "expected the endpoint frame's locals"
+    assert any("resolved" in v for v in app_vars), "expected the endpoint frame's locals"
     assert TOKEN not in json.dumps(app_vars)
+
+
+class _MintingApp:
+    async def repo_token(self, repo: str) -> InstallationToken:
+        return InstallationToken(token=APP_TOKEN, expires_at=datetime(2026, 12, 4, 13, tzinfo=UTC))
+
+
+async def _get_failing_after_mint(
+    raw_client: AsyncClient, db_session: AsyncSession, project: ProjectDB, monkeypatch
+) -> None:
+    app.dependency_overrides[get_cerebro_app_client] = _MintingApp
+    _, secret = await create_credential(db_session, "cerebro", [SCOPE_GITHUB_TOKEN_READ])
+    # The audit commit runs after minting: the App token is in flight when it fails.
+    monkeypatch.setattr(db_session, "commit", _async_boom)
+    response = await raw_client.get(
+        f"/api/internal/projects/{project.id}/github-token",
+        params={"reason": "job-1"},
+        headers={"Authorization": f"Bearer {secret}"},
+    )
+    assert response.status_code == 500
+
+
+@pytest.mark.parametrize("include_local_variables", [False, True])
+async def test_app_token_crash_event_has_no_token(
+    raw_client, db_session, project, monkeypatch, reset_sentry, include_local_variables
+) -> None:
+    transport = _init_sentry(include_local_variables=include_local_variables)
+    await _get_failing_after_mint(raw_client, db_session, project, monkeypatch)
+    sentry_sdk.flush()
+    assert transport.events
+    if include_local_variables:
+        app_vars = _app_frame_vars(transport.events)
+        assert any("resolved" in v for v in app_vars), "expected the endpoint frame's locals"
+    assert APP_TOKEN not in json.dumps(transport.events)

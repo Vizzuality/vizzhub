@@ -152,6 +152,26 @@ resource "aws_secretsmanager_secret_version" "sbom_webhook" {
   })
 }
 
+# Secret - Cerebro GitHub App
+# App id and base64-encoded PEM private key. VizzHub mints installation tokens for
+# Cerebro with it; the value is set by hand in Secrets Manager, never in tfvars.
+resource "aws_secretsmanager_secret" "cerebro_github_app" {
+  name        = "/${var.project_name}/${var.environment}/cerebro-github-app"
+  description = "Cerebro GitHub App id and private key for ${var.project_name}"
+}
+
+resource "aws_secretsmanager_secret_version" "cerebro_github_app" {
+  secret_id = aws_secretsmanager_secret.cerebro_github_app.id
+  secret_string = jsonencode({
+    app_id          = ""
+    private_key_b64 = ""
+  })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
+}
+
 # Secret - Grafana Cloud
 # Same as the OAuth secrets: the value is set in Secrets Manager, not in tfvars.
 resource "aws_secretsmanager_secret" "grafana_cloud" {

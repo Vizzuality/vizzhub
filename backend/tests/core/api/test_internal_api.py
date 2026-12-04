@@ -1,5 +1,6 @@
 """Internal REST API for the Cerebro service caller."""
 
+import base64
 import logging
 import sys
 from datetime import UTC, date, datetime, timedelta
@@ -14,11 +15,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core.api.internal import get_cerebro_app_client
 from app.core.auth import create_access_token
 from app.core.models.project import ProjectDB, ProjectStatus
 from app.core.models.project_github_token import GithubTokenAccessLogDB
 from app.core.models.user import UserDB
 from app.core.services import project_github_token_service as token_service
+from app.core.services.github_app_client import (
+    GITHUB_API,
+    GithubAppError,
+    InstallationToken,
+)
 from app.core.services.service_credential_service import (
     SCOPE_GITHUB_TOKEN_READ,
     SCOPE_MCP_READ,
@@ -26,6 +33,7 @@ from app.core.services.service_credential_service import (
     create_credential,
     revoke,
 )
+from app.main import app as fastapi_app
 from app.modules.sbom.models import (
     SbomComponentDB,
     SbomDocumentDB,
@@ -241,6 +249,8 @@ async def test_github_token_delivered_and_audited(service_client, db_session, pr
         "203.0.113.7",
     )
     assert row.project_id == project.id
+    assert row.source == "project_token"
+    assert response.json()["source"] == "project_token"
 
 
 async def test_github_token_ip_falls_back_to_client_host(
@@ -433,3 +443,154 @@ async def test_mcp_token_503_without_jwt_secret(mcp_client, monkeypatch) -> None
     response = await mcp_client.post("/api/internal/mcp-token")
     assert response.status_code == 503
     assert response.json()["detail"] == "mcp_unavailable"
+
+
+APP_TOKEN = "ghs_test" + "z" * 32
+APP_EXPIRY = datetime(2026, 12, 4, 13, 0, tzinfo=UTC)
+
+
+class FakeApp:
+    def __init__(self, result: InstallationToken | None | Exception) -> None:
+        self.result = result
+        self.repos: list[str] = []
+
+    async def repo_token(self, repo: str) -> InstallationToken | None:
+        self.repos.append(repo)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+@pytest.fixture
+def use_app():
+    def install(result: InstallationToken | None | Exception) -> FakeApp:
+        fake = FakeApp(result)
+        fastapi_app.dependency_overrides[get_cerebro_app_client] = lambda: fake
+        return fake
+
+    yield install
+    fastapi_app.dependency_overrides.pop(get_cerebro_app_client, None)
+
+
+def _minted() -> InstallationToken:
+    return InstallationToken(token=APP_TOKEN, expires_at=APP_EXPIRY)
+
+
+async def _get_token(client: AsyncClient, project: ProjectDB):
+    return await client.get(
+        f"/api/internal/projects/{project.id}/github-token", params={"reason": "job-7"}
+    )
+
+
+async def test_github_token_from_app(service_client, db_session, project, use_app, caplog) -> None:
+    await _with_token(db_session, project, date.today() + timedelta(days=5))
+    fake = use_app(_minted())
+    with caplog.at_level(logging.DEBUG):
+        response = await _get_token(service_client, project)
+    assert response.status_code == 200
+    assert response.json() == {
+        "token": APP_TOKEN,
+        "expires_at": "2026-12-04T13:00:00Z",
+        "source": "app",
+    }
+    assert response.headers["cache-control"] == "no-store"
+    assert fake.repos == ["acme/alpha"]
+    (row,) = await _audit_rows(db_session)
+    assert (row.outcome, row.source, row.reason) == ("delivered", "app", "job-7")
+    assert "github_app_token_minted" in caplog.text
+    assert APP_TOKEN not in caplog.text
+    assert TOKEN not in caplog.text
+
+
+async def test_github_token_app_ignores_expired_project_token(
+    service_client, db_session, project, use_app
+) -> None:
+    await _with_token(db_session, project, date.today() - timedelta(days=1))
+    use_app(_minted())
+    response = await _get_token(service_client, project)
+    assert response.status_code == 200
+    assert response.json()["source"] == "app"
+
+
+async def test_github_token_not_installed_falls_back(
+    service_client, db_session, project, use_app
+) -> None:
+    await _with_token(db_session, project, date(2030, 1, 2))
+    use_app(None)
+    response = await _get_token(service_client, project)
+    assert response.json() == {
+        "token": TOKEN,
+        "expires_at": "2030-01-02",
+        "source": "project_token",
+    }
+    (row,) = await _audit_rows(db_session)
+    assert (row.outcome, row.source) == ("delivered", "project_token")
+
+
+async def test_github_token_app_error_falls_back(
+    service_client, db_session, project, use_app, caplog
+) -> None:
+    await _with_token(db_session, project, None)
+    use_app(GithubAppError("token request failed with HTTP 502"))
+    with caplog.at_level(logging.DEBUG):
+        response = await _get_token(service_client, project)
+    assert response.status_code == 200
+    assert response.json()["source"] == "project_token"
+    assert "github_app_token_failed" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+async def test_github_token_app_error_without_fallback_502_audited(
+    service_client, db_session, project, use_app, caplog
+) -> None:
+    use_app(GithubAppError("token request failed with HTTP 502"))
+    with caplog.at_level(logging.DEBUG):
+        response = await _get_token(service_client, project)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "github_unavailable"}
+    (row,) = await _audit_rows(db_session)
+    assert (row.outcome, row.source, row.caller) == ("failed", "app", "cerebro")
+    assert "github_token_unavailable" in caplog.text
+
+
+async def test_github_token_not_installed_and_no_project_token_404(
+    service_client, db_session, project, use_app
+) -> None:
+    use_app(None)
+    response = await _get_token(service_client, project)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "token_not_configured"
+    assert await _audit_rows(db_session) == []
+
+
+async def test_github_token_real_app_client_from_settings(
+    service_client, db_session, project, monkeypatch, respx_mock
+) -> None:
+    """The default dependency builds the App client from settings and calls GitHub."""
+    from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: PLC0415
+
+    pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+    monkeypatch.setattr(get_settings(), "cerebro_github_app_id", "12345")
+    monkeypatch.setattr(
+        get_settings(),
+        "cerebro_github_app_private_key_b64",
+        base64.b64encode(pem.encode()).decode(),
+    )
+    respx_mock.route(host="test").pass_through()
+    respx_mock.get(f"{GITHUB_API}/repos/acme/alpha/installation").respond(200, json={"id": 9})
+    respx_mock.post(f"{GITHUB_API}/app/installations/9/access_tokens").respond(
+        201, json={"token": APP_TOKEN, "expires_at": "2026-12-04T13:00:00Z"}
+    )
+    response = await _get_token(service_client, project)
+    assert response.status_code == 200
+    assert response.json()["source"] == "app"
+    assert response.json()["token"] == APP_TOKEN
