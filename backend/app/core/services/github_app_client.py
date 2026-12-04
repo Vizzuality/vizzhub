@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import jwt
 import structlog
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from app.config import get_settings
@@ -42,6 +44,16 @@ class GithubAppError(Exception):
 class InstallationToken:
     token: str = field(repr=False)
     expires_at: datetime
+
+
+def _json_object(response: httpx.Response) -> dict[str, object]:
+    try:
+        body = response.json()
+    except ValueError:
+        raise GithubAppError("GitHub returned a non-JSON body") from None
+    if not isinstance(body, dict):
+        raise GithubAppError("GitHub returned an unexpected JSON shape")
+    return body
 
 
 def _is_valid_repo(repo: str) -> bool:
@@ -83,7 +95,7 @@ class GithubAppClient:
             return None
         if not response.is_success:
             raise GithubAppError(f"installation lookup failed with HTTP {response.status_code}")
-        installation = response.json().get("id")
+        installation = _json_object(response).get("id")
         if not isinstance(installation, int):
             raise GithubAppError("installation lookup returned no id")
         return installation
@@ -99,7 +111,7 @@ class GithubAppClient:
         )
         if not response.is_success:
             raise GithubAppError(f"token request failed with HTTP {response.status_code}")
-        body = response.json()
+        body = _json_object(response)
         token, expires_at = body.get("token"), body.get("expires_at")
         if not isinstance(token, str) or not token or not isinstance(expires_at, str):
             raise GithubAppError("token response is missing token or expires_at")
@@ -113,8 +125,11 @@ class GithubAppClient:
 def _decode_private_key(key_b64: str) -> str | None:
     try:
         pem = base64.b64decode(key_b64, validate=True).decode()
-        load_pem_private_key(pem.encode(), password=None)
-    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError) as exc:
+        key = load_pem_private_key(pem.encode(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey):
+            logger.error("github_app_misconfigured", error="NotRsaKey")
+            return None
+    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, UnsupportedAlgorithm) as exc:
         # Exception class only: the message of a key-parsing error may quote key material.
         logger.error("github_app_misconfigured", error=type(exc).__name__)
         return None

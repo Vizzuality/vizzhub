@@ -10,7 +10,7 @@ import jwt
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from app.config import get_settings
 from app.core.services.github_app_client import (
@@ -79,6 +79,7 @@ async def test_repo_token_narrows_to_one_repo(respx_mock, client: GithubAppClien
     for call in (lookup.calls[0], route.calls[0]):
         assert call.request.headers["Authorization"].startswith("Bearer ")
         assert call.request.headers["Accept"] == "application/vnd.github+json"
+        assert call.request.headers["X-GitHub-Api-Version"] == "2022-11-28"
 
 
 @pytest.mark.asyncio
@@ -176,3 +177,43 @@ async def test_factory_none_and_logged_when_key_invalid(
     assert "github_app_misconfigured" in caplog.text
     assert key_b64 not in caplog.text
     assert "nope" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [b"<html>nope</html>", b"[1, 2]", b'"text"'],
+)
+async def test_success_with_non_object_body_raises_app_error(
+    respx_mock, client: GithubAppClient, content: bytes
+) -> None:
+    respx_mock.get(f"{GITHUB_API}/repos/acme/app/installation").respond(200, content=content)
+    with pytest.raises(GithubAppError) as lookup_exc:
+        await client.installation_id("acme/app")
+    assert "nope" not in str(lookup_exc.value)
+
+    respx_mock.get(f"{GITHUB_API}/repos/acme/app/installation").respond(200, json={"id": 7})
+    respx_mock.post(f"{GITHUB_API}/app/installations/7/access_tokens").respond(201, content=content)
+    with pytest.raises(GithubAppError):
+        await client.repo_token("acme/app")
+
+
+@pytest.mark.asyncio
+async def test_factory_rejects_non_rsa_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    ec_pem = (
+        ec.generate_private_key(ec.SECP256R1())
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+    _configure(monkeypatch, "12345", base64.b64encode(ec_pem.encode()).decode())
+    with caplog.at_level(logging.DEBUG):
+        async with httpx.AsyncClient() as http:
+            assert cerebro_app_client(http) is None
+    assert "github_app_misconfigured" in caplog.text
+    assert "BEGIN" not in caplog.text

@@ -237,3 +237,33 @@ async def test_invalid_put_never_logs_token(
     assert "request_validation_failed" in caplog.text
     assert "ghp_test" not in caplog.text
     assert "zzzz" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_github_repo_change_is_logged(
+    admin_client: AsyncClient, project: ProjectDB, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        first = await admin_client.patch(
+            f"/api/projects/{project.id}", json={"github_repo": "acme/one"}
+        )
+        same = await admin_client.patch(
+            f"/api/projects/{project.id}", json={"github_repo": "acme/one"}
+        )
+        second = await admin_client.patch(
+            f"/api/projects/{project.id}", json={"github_repo": "acme/two"}
+        )
+    assert first.status_code == same.status_code == second.status_code == 200
+    changed = [
+        r.msg
+        for r in caplog.records
+        if isinstance(r.msg, dict) and r.msg.get("event") == "project_github_repo_changed"
+    ]
+    assert [(c["old_repo"], c["new_repo"]) for c in changed] == [
+        (None, "acme/one"),
+        ("acme/one", "acme/two"),
+    ]
+    assert all(c["project_id"] == str(project.id) for c in changed)
+    assert all(c["user_id"] == str(ADMIN_ID) for c in changed)

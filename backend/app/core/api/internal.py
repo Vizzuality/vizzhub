@@ -46,9 +46,11 @@ INTERNAL_PATH_PREFIX = b"/api/internal/"
 def _require_literal_internal_path(request: Request) -> None:
     """404 unless the path was requested literally as /api/internal/....
 
-    The ALB source-IP rule matches the literal (still percent-encoded) path, while Starlette
-    routes on the decoded one: /api/%69nternal/... would skip the ALB rule yet reach these
-    routes. Answer like an unknown route so the bypass reveals nothing.
+    The internal API is served by the internal ALB; the public ALB answers a fixed 404 for the
+    literal /api/internal/ path. That rule matches the still percent-encoded path while
+    Starlette routes on the decoded one, so /api/%69nternal/... would slip past the public
+    rule yet reach these routes. This guard closes those variants and answers like an unknown
+    route so the bypass reveals nothing.
     """
     raw_path = request.scope.get("raw_path") or b""
     if not raw_path.startswith(INTERNAL_PATH_PREFIX):

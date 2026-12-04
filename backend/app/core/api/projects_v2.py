@@ -117,6 +117,19 @@ def _apply_project_data(project: ProjectDB, data: ProjectCreateV2) -> None:
         project.copper_opportunity_id = data.copper_opportunity_id
 
 
+def _log_github_repo_change(
+    project_id: UUID, user_id: str, old_repo: str | None, new_repo: str | None
+) -> None:
+    if old_repo != new_repo:
+        logger.info(
+            "project_github_repo_changed",
+            project_id=str(project_id),
+            user_id=user_id,
+            old_repo=old_repo,
+            new_repo=new_repo,
+        )
+
+
 LIVE_GATE_FIELDS = {
     "status",
     "has_scorecard",
@@ -288,6 +301,7 @@ async def create_project(
     await db.refresh(db_project)
     await provision_project_accrual(db, project=db_project)
     await db.refresh(db_project)
+    _log_github_repo_change(db_project.id, admin.user_id, None, db_project.github_repo)
     logger.info(
         "project_created",
         project_id=str(db_project.id),
@@ -364,6 +378,7 @@ async def replace_project(
 ) -> ProjectResponse:
     project = await get_project_or_404(db, project_id)
     old_budget, old_start, old_end = project.budget, project.start_date, project.end_date
+    old_repo = project.github_repo
     _apply_project_data(project, data)
     _require_live_integrations(project)
     await db.flush()
@@ -376,6 +391,7 @@ async def replace_project(
         or result.budget_changed
     ):
         await refresh_tracker_evm(db, project_id, score_cache=cache)
+    _log_github_repo_change(project_id, admin.user_id, old_repo, project.github_repo)
     logger.info(
         "project_replaced",
         project_id=str(project_id),
@@ -424,6 +440,7 @@ async def update_project(
 
     project = await get_project_or_404(db, project_id)
     update_data = update.model_dump(exclude_unset=True)
+    old_repo = project.github_repo
     if update_data.pop("clear_finished_at", False):
         project.finished_at = None
     for field, value in update_data.items():
@@ -451,6 +468,7 @@ async def update_project(
     ):
         await refresh_tracker_evm(db, project_id, score_cache=cache)
 
+    _log_github_repo_change(project_id, admin.user_id, old_repo, project.github_repo)
     logger.info(
         "project_updated",
         project_id=str(project_id),
