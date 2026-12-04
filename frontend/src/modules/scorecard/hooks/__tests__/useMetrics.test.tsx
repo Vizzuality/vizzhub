@@ -779,6 +779,30 @@ describe('useMetrics', () => {
       expect(capturedBody).not.toHaveProperty('strategic_impact');
     });
 
+    it('writes to the snapshot on screen, not to the current month, without a period', async () => {
+      let capturedBody: Record<string, unknown> = {};
+      server.use(
+        http.post('/api/metrics/project/:projectId', async ({ request }) => {
+          capturedBody = await request.json() as Record<string, unknown>;
+          return HttpResponse.json({ ...fixtures.metrics, ...capturedBody });
+        }),
+      );
+
+      const { result } = renderHook(
+        () => useUpdateClientSurvey('project-123', mockExistingMetrics),
+        { wrapper: createWrapper() },
+      );
+
+      await act(async () => {
+        await result.current.mutateAsync({ understanding: 4 });
+      });
+
+      expect(capturedBody).toMatchObject({
+        period_start: mockExistingMetrics.period_start,
+        period_end: mockExistingMetrics.period_end,
+      });
+    });
+
     it('creates client survey with partial values', async () => {
       const projectId = 'project-123';
       const clientSurvey = {

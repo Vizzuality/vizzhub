@@ -80,7 +80,12 @@ function createMetricsMutation<T>(
   period?: Period | null,
 ) {
   return async (value: T): Promise<Metrics> => {
-    const { start, end } = getPeriodDates(period);
+    // Without an explicit period, write to the snapshot on screen, not to today's month:
+    // a finished project's latest snapshot is months old.
+    const { start, end } =
+      !period && existingMetrics
+        ? { start: existingMetrics.period_start, end: existingMetrics.period_end }
+        : getPeriodDates(period);
     // Only the edited field: the upsert keeps every field left out, and a finished project
     // rejects any other field (400). sev1_incident is sent because it defaults to false.
     const metrics: MetricsCreate = {
