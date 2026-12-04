@@ -115,8 +115,11 @@ variable "cerebro_egress_cidr" {
   default     = ""
 
   validation {
-    condition     = var.cerebro_egress_cidr == "" || can(cidrhost(var.cerebro_egress_cidr, 0))
-    error_message = "cerebro_egress_cidr must be empty or a valid IPv4 CIDR such as 203.0.113.10/32."
+    condition = var.cerebro_egress_cidr == "" || (
+      can(regex("^\\d{1,3}(\\.\\d{1,3}){3}/32$", var.cerebro_egress_cidr)) &&
+      can(cidrhost(var.cerebro_egress_cidr, 0))
+    )
+    error_message = "cerebro_egress_cidr must be empty or a single IPv4 address as /32, such as 203.0.113.10/32."
   }
 }
 
