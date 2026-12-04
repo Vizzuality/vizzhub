@@ -180,17 +180,20 @@ hub.vizzuality.com → [alb_dns_name from output]
 ## Internal ALB (`/api/internal/*`)
 
 `internal_alb.tf` serves `/api/internal/*` at `internal.hub.vizzuality.com`, reachable only
-from Cerebro's security group (`cerebro_security_group_name`, default `cerebro-host`, must
-exist in the VPC). Its certificate needs a hand-added validation CNAME, so apply in steps.
+from Cerebro's security group (`cerebro_security_group_name`, default `cerebro-host`). That
+group is created here (`security_groups.tf`: no inbound, outbound 443/80); Cerebro's infra
+attaches it to its host through a data lookup by name and must not create it. Its certificate needs a hand-added validation CNAME, so apply in steps.
 
 ### Go-live order
 
-1. Confirm the `cerebro-host` security group exists in the hub VPC.
+1. Make sure no `cerebro-host` group exists yet in the hub VPC (if Cerebro's infra created
+   one, `tofu import aws_security_group.cerebro_host <sg-id>` instead of creating a second).
 2. `tofu apply -var-file=environments/prod.tfvars -target=aws_acm_certificate.internal`, then
    `tofu output internal_acm_validation_record`, add that CNAME at the DNS provider and wait for
    the certificate to be ISSUED.
 3. Full `tofu apply -var-file=environments/prod.tfvars`. Expect only additions and in-place
    updates (EC2 security group, EC2 secrets policy, logs bucket policy); stop on anything else.
+   Then Cerebro's infra switches to `data "aws_security_group"` for `cerebro-host`.
    The name resolves through a private hosted zone in the VPC: no public DNS record is needed.
 4. Create the Cerebro GitHub App with Contents, Pull requests and Actions read/write, Metadata
    read and Dependabot alerts read. No Workflows permission, webhook off. Install it on
@@ -203,18 +206,6 @@ exist in the VPC). Its certificate needs a hand-added validation CNAME, so apply
 7. Smoke tests: the internal endpoint answers 200 with a credential from Cerebro, the public
    `https://hub.vizzuality.com/api/internal/*` answers 404, and the token endpoint returns
    `source: "app"` for a repo where the App is installed, with a matching access-log row.
-
-### Fallback when `cerebro-host` does not exist yet
-
-The `data "aws_security_group"` lookup fails and blocks every plan. Apply only the non-ALB
-parts until the group exists:
-
-```bash
-tofu apply -var-file=environments/prod.tfvars \
-  -target=aws_secretsmanager_secret_version.cerebro_github_app \
-  -target=aws_iam_role_policy.ec2_secrets \
-  -target=aws_lb_listener_rule.internal_block
-```
 
 ### Changing App permissions later
 

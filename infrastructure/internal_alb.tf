@@ -16,15 +16,6 @@
 #   3. tofu apply -var-file=environments/prod.tfvars (the plan must show only additions
 #      plus in-place updates; stop on any destroy or replace).
 
-data "aws_security_group" "cerebro" {
-  vpc_id = aws_vpc.main.id
-
-  filter {
-    name   = "group-name"
-    values = [var.cerebro_security_group_name]
-  }
-}
-
 resource "aws_acm_certificate" "internal" {
   domain_name       = var.internal_domain_name
   validation_method = "DNS"

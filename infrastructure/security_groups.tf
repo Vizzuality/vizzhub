@@ -36,6 +36,41 @@ resource "aws_security_group" "alb" {
   }
 }
 
+# Security Group - Cerebro host
+# Owned here so the internal ALB can reference it; Cerebro's infra attaches it to its host
+# with a data lookup by name and must not create it. Rules are separate resources so a
+# satellite can add its own egress rules without fighting this file.
+# No inbound rule: operators connect through SSM only.
+resource "aws_security_group" "cerebro_host" {
+  name        = var.cerebro_security_group_name
+  description = "Cerebro host: no inbound, outbound HTTP and HTTPS only"
+  vpc_id      = aws_vpc.main.id
+
+  tags = {
+    Name = var.cerebro_security_group_name
+  }
+}
+
+# GitHub, Anthropic, Slack, the AWS endpoints, package registries and the internal ALB
+resource "aws_vpc_security_group_egress_rule" "cerebro_https" {
+  security_group_id = aws_security_group.cerebro_host.id
+  description       = "HTTPS"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# Ubuntu package mirrors
+resource "aws_vpc_security_group_egress_rule" "cerebro_http" {
+  security_group_id = aws_security_group.cerebro_host.id
+  description       = "HTTP"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
 # Security Group - Internal ALB (/api/internal/* for Cerebro)
 resource "aws_security_group" "internal_alb" {
   name        = "${var.project_name}-internal-alb-sg"
@@ -48,7 +83,7 @@ resource "aws_security_group" "internal_alb" {
     from_port       = 443
     to_port         = 443
     protocol        = "tcp"
-    security_groups = [data.aws_security_group.cerebro.id]
+    security_groups = [aws_security_group.cerebro_host.id]
   }
 
   # Outbound: backend port inside the VPC (a reference to the EC2 SG would form a cycle)

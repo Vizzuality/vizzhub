@@ -116,7 +116,7 @@ variable "github_repo" {
 
 # Cerebro
 variable "cerebro_security_group_name" {
-  description = "Name of Cerebro's host security group (same VPC, managed elsewhere); the only source allowed on the internal ALB"
+  description = "Name of Cerebro's host security group, created here; the only source allowed on the internal ALB"
   type        = string
   default     = "cerebro-host"
 }
