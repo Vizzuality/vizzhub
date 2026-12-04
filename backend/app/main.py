@@ -208,11 +208,15 @@ async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     """Handle validation errors with user-friendly messages."""
+    # Pydantic echoes the submitted value in `input`; it may be a secret, so never log it.
+    safe_errors = [
+        {"loc": err["loc"], "type": err["type"], "msg": err["msg"]} for err in exc.errors()
+    ]
     logger.warning(
         "request_validation_failed",
         method=request.method,
         path=str(request.url.path),
-        errors=exc.errors(),
+        errors=safe_errors,
     )
 
     # Use centralized error handler to format message

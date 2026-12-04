@@ -212,3 +212,18 @@ async def test_reveal_returns_plaintext_and_expiry(
     assert await service.reveal(db_session, project.id) is None
     await service.set_token(db_session, project.id, TOKEN, date(2027, 6, 1), ADMIN_ID)
     assert await service.reveal(db_session, project.id) == (TOKEN, date(2027, 6, 1))
+
+
+@pytest.mark.parametrize("bad", ["ghp_test\n" + "x" * 5 + " " + "z" * 30, "ghp_testshort"])
+async def test_invalid_put_never_logs_token(
+    admin_client: AsyncClient,
+    project: ProjectDB,
+    caplog: pytest.LogCaptureFixture,
+    bad: str,
+):
+    caplog.set_level("DEBUG")
+    r = await admin_client.put(_url(project), json={"token": bad})
+    assert r.status_code == 400
+    assert "request_validation_failed" in caplog.text
+    assert "ghp_test" not in caplog.text
+    assert "zzzz" not in caplog.text

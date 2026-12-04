@@ -55,18 +55,27 @@ async def set_token(
         last4=row.last4,
     )
     status = await get_status(db, project_id)
-    assert status is not None
+    if status is None:
+        raise RuntimeError("project_github_token row missing right after flush")
     return status
 
 
-async def delete_token(db: AsyncSession, project_id: UUID) -> bool:
+async def delete_token(db: AsyncSession, project_id: UUID, user_id: UUID) -> str | None:
+    """Delete the token; returns its last4, or None when none was stored."""
     result = await db.execute(
         delete(ProjectGithubTokenDB)
         .where(ProjectGithubTokenDB.project_id == project_id)
         .returning(ProjectGithubTokenDB.last4)
     )
     last4 = result.scalar_one_or_none()
-    return last4 is not None
+    if last4 is not None:
+        logger.info(
+            "project_github_token_deleted",
+            project_id=str(project_id),
+            user_id=str(user_id),
+            last4=last4,
+        )
+    return last4
 
 
 async def reveal(db: AsyncSession, project_id: UUID) -> tuple[str, date | None] | None:
