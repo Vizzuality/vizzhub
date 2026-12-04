@@ -15,7 +15,7 @@ from mcp_server.handlers import playbook as playbook_handler
 from mcp_server.handlers import portfolio as portfolio_handler
 from mcp_server.services.command_service import CommandService
 from mcp_server.tools._annotations import COMMAND_GATE, READ_ONLY
-from mcp_server.tools._shared import to_json
+from mcp_server.tools._shared import refuse_service_identity, to_json
 
 logger = structlog.get_logger()
 
@@ -49,6 +49,7 @@ async def get_pending_commands(module: str | None = None) -> str:
     action, summary, and requested_at timestamp.
     """
     user = get_mcp_user()
+    refuse_service_identity(user)
     user_id = UUID(user.user_id)
     async with get_write_session() as session:
         svc = CommandService(session)
@@ -90,6 +91,7 @@ async def approve_command(command_id: str) -> str:
     and the execution result or error message.
     """
     user = get_mcp_user()
+    refuse_service_identity(user)
     user_id = UUID(user.user_id)
     cmd_uuid = UUID(command_id)
 
@@ -167,6 +169,7 @@ async def approve_all(module: str | None = None) -> str:
     (command_id, action, summary, status, error).
     """
     user = get_mcp_user()
+    refuse_service_identity(user)
     user_id = UUID(user.user_id)
 
     async with get_write_session() as session:
@@ -263,6 +266,7 @@ async def reject_command(command_id: str) -> str:
     Returns JSON with status "rejected" and the command_id.
     """
     user = get_mcp_user()
+    refuse_service_identity(user)
     user_id = UUID(user.user_id)
     cmd_uuid = UUID(command_id)
 

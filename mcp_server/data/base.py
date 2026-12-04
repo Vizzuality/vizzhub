@@ -34,6 +34,7 @@ class McpUserContext:
     email: str
     roles: list[str] = field(default_factory=list)
     permissions: list[str] = field(default_factory=list)
+    is_service: bool = False
 
     def has_permission(self, action: str) -> bool:
         return "*" in self.permissions or action in self.permissions
@@ -57,6 +58,7 @@ def user_context_from_claims(claims: dict) -> McpUserContext:
         email=claims.get("email") or "",
         roles=claims.get("roles") or [],
         permissions=claims.get("permissions") or [],
+        is_service=claims.get("service") is True,
     )
 
 

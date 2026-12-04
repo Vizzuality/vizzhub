@@ -1,7 +1,9 @@
 """Internal REST API for the Cerebro service caller."""
 
 import logging
+import sys
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.core.auth import create_access_token
 from app.core.models.project import ProjectDB, ProjectStatus
 from app.core.models.project_github_token import GithubTokenAccessLogDB
@@ -17,6 +20,7 @@ from app.core.models.user import UserDB
 from app.core.services import project_github_token_service as token_service
 from app.core.services.service_credential_service import (
     SCOPE_GITHUB_TOKEN_READ,
+    SCOPE_MCP_READ,
     SCOPE_PROJECTS_READ,
     create_credential,
     revoke,
@@ -338,3 +342,59 @@ async def test_user_session_jwt_is_not_accepted(client, project) -> None:
         response = await client.get(f"/api/internal/projects/{project.id}", **kwargs)
         assert response.status_code == 401
         assert response.json()["detail"] == "invalid_service_credential"
+
+
+@pytest_asyncio.fixture
+async def mcp_client(client: AsyncClient, db_session: AsyncSession) -> AsyncClient:
+    _, secret = await create_credential(db_session, "cerebro", [SCOPE_MCP_READ])
+    client.headers["Authorization"] = f"Bearer {secret}"
+    return client
+
+
+def _mcp_verifier_modules():
+    """Import the MCP verifier (repo-root package, not on the backend test path)."""
+    repo_root = str(Path(__file__).resolve().parents[4])
+    if repo_root not in sys.path:
+        sys.path.append(repo_root)
+    from mcp_server.auth.token_verifier import VizzHubTokenVerifier  # noqa: PLC0415
+    from mcp_server.data.base import user_context_from_claims  # noqa: PLC0415
+
+    return VizzHubTokenVerifier, user_context_from_claims
+
+
+async def test_mcp_token_accepted_by_mcp_verifier(mcp_client, caplog) -> None:
+    verifier_cls, user_context_from_claims = _mcp_verifier_modules()
+    with caplog.at_level(logging.INFO):
+        response = await mcp_client.post("/api/internal/mcp-token")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"access_token", "token_type", "expires_at"}
+    assert body["token_type"] == "Bearer"
+    assert response.headers["Cache-Control"] == "no-store"
+    expires_at = datetime.fromisoformat(body["expires_at"])
+    assert timedelta(minutes=14) < expires_at - datetime.now(UTC) <= timedelta(minutes=15)
+    assert "service_mcp_token_issued" in caplog.text
+    assert body["access_token"] not in caplog.text
+
+    access = await verifier_cls(get_settings().jwt_secret_key).verify_token(body["access_token"])
+    assert access is not None
+    assert "read" in access.scopes
+    ctx = user_context_from_claims(access.claims)
+    assert ctx.is_service is True
+    assert ctx.user_id == "service:cerebro"
+
+
+async def test_mcp_token_needs_scope_403(projects_only_client) -> None:
+    response = await projects_only_client.post("/api/internal/mcp-token")
+    assert response.status_code == 403
+
+
+async def test_mcp_token_revoked_401(mcp_client, db_session) -> None:
+    await revoke(db_session, "cerebro")
+    response = await mcp_client.post("/api/internal/mcp-token")
+    assert response.status_code == 401
+
+
+async def test_mcp_token_without_credential_401(client) -> None:
+    response = await client.post("/api/internal/mcp-token")
+    assert response.status_code == 401

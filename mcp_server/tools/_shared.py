@@ -7,8 +7,9 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from mcp.server.fastmcp.exceptions import ToolError
 
-from mcp_server.data.base import get_mcp_user, get_write_session
+from mcp_server.data.base import McpUserContext, get_mcp_user, get_write_session
 from mcp_server.services.command_service import CommandService
 from mcp_server.services.summary import generate_summary
 
@@ -20,9 +21,16 @@ def to_json(data: Any) -> str:
     return json.dumps(data, indent=2, default=str)
 
 
+def refuse_service_identity(user: McpUserContext) -> None:
+    """Service identities have no write path: no enqueue, no command-queue access."""
+    if user.is_service:
+        raise ToolError("Command queue is not available to service identities")
+
+
 async def enqueue_command(module: str, action: str, target: str | None, payload: dict) -> str:
     """Generate summary, enqueue command, return JSON response."""
     user = get_mcp_user()
+    refuse_service_identity(user)
     user_id = UUID(user.user_id)
     async with get_write_session() as session:
         summary = await generate_summary(session, module, action, target, payload)

@@ -1,6 +1,6 @@
 """Internal read API for service callers (Cerebro), authenticated with service credentials."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.core.api.deps import DBSession, limiter
 from app.core.api.internal_deps import ServiceCaller, require_service_scope, service_rate_key
 from app.core.models.project import ProjectDB, ProjectStatus
@@ -18,8 +19,10 @@ from app.core.models.user import UserDB
 from app.core.services import project_github_token_service as token_service
 from app.core.services.service_credential_service import (
     SCOPE_GITHUB_TOKEN_READ,
+    SCOPE_MCP_READ,
     SCOPE_PROJECTS_READ,
 )
+from app.core.services.service_mcp_token import mint_service_mcp_token
 from app.core.sql_helpers import user_display_name_expr
 from app.modules.sbom.public import project_sbom_snapshot
 
@@ -29,6 +32,7 @@ router = APIRouter()
 
 DEFAULT_LIMIT = "60/minute"
 TOKEN_LIMIT = "30/minute"
+MCP_TOKEN_LIMIT = "10/minute"
 MAX_REASON_LENGTH = 500
 
 AUTH_RESPONSES: dict[int | str, dict[str, str]] = {
@@ -39,6 +43,7 @@ AUTH_RESPONSES: dict[int | str, dict[str, str]] = {
 
 ProjectsReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_PROJECTS_READ))]
 TokenReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_GITHUB_TOKEN_READ))]
+McpReader = Annotated[ServiceCaller, Depends(require_service_scope(SCOPE_MCP_READ))]
 
 
 class InternalProjectSummary(BaseModel):
@@ -69,6 +74,12 @@ class InternalProjectDetail(InternalProjectSummary):
 class InternalGithubToken(BaseModel):
     token: str
     expires_at: date | None
+
+
+class InternalMcpToken(BaseModel):
+    access_token: str
+    token_type: str = "Bearer"
+    expires_at: datetime
 
 
 def _log_call(caller: ServiceCaller, endpoint: str, project_id: UUID | None = None) -> None:
@@ -229,3 +240,16 @@ async def get_project_github_token(
     )
     response.headers["Cache-Control"] = "no-store"
     return InternalGithubToken(token=token, expires_at=expires_at)
+
+
+@router.post("/mcp-token", responses=AUTH_RESPONSES)
+@limiter.limit(MCP_TOKEN_LIMIT, key_func=service_rate_key)
+async def issue_mcp_token(
+    request: Request, response: Response, caller: McpReader
+) -> InternalMcpToken:
+    _log_call(caller, "issue_mcp_token")
+    # Same secret the MCP token verifier is built with in main.py.
+    token, expires_at = mint_service_mcp_token(caller.name, get_settings().jwt_secret_key)
+    logger.info("service_mcp_token_issued", caller=caller.name, expires_at=expires_at.isoformat())
+    response.headers["Cache-Control"] = "no-store"
+    return InternalMcpToken(access_token=token, expires_at=expires_at)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp_server.auth.service_access import VizzHubMCP
 
 _SKILL_PATH = Path(__file__).resolve().parent.parent / "docs" / "mcp" / "vizzhub-skill.md"
 _SKILL_CONTENT = _SKILL_PATH.read_text(encoding="utf-8") if _SKILL_PATH.exists() else ""
@@ -90,7 +90,7 @@ def create_mcp_server(
     auth_settings=None,
     http_mode: bool = False,
     allowed_hosts: list[str] | None = None,
-) -> FastMCP:
+) -> VizzHubMCP:
     """Create the MCP server instance with all tools registered.
 
     Without auth params: returns a server for stdio transport (Phase 1 behavior).
@@ -112,7 +112,7 @@ def create_mcp_server(
             allowed_hosts=allowed_hosts or [],
         )
 
-    instance = FastMCP(
+    instance = VizzHubMCP(
         "VizzHub",
         instructions=_INSTRUCTIONS,
         auth_server_provider=auth_server_provider,
