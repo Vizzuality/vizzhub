@@ -1,5 +1,6 @@
 """Per-repository mapping of GitHub deployment environment names to SBOM environment kinds."""
 
+import re
 from typing import Any
 
 import structlog
@@ -19,6 +20,7 @@ logger = structlog.get_logger()
 GITHUB_ACTIONS_LOGIN = "github-actions[bot]"
 FLIGHTCONTROL_SERVICE_TYPES = frozenset({"web", "web-private", "worker", "scheduler"})
 FLIGHTCONTROL_UNCHANGED = "NO_CHANGE"
+_COMPONENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def effective_environment(raw_name: str, creator: str) -> str:
@@ -83,18 +85,26 @@ async def record_environment_name(
 
 
 def flightcontrol_services(payload: dict[str, Any]) -> list[str] | None:
-    """Services a Flightcontrol deploy redeployed; None when the payload has another shape."""
+    """Services a Flightcontrol deploy redeployed; None when the payload has another shape.
+
+    Named by `serviceName`: `serviceGivenId` carries a random mixed-case suffix
+    (`api-6jwYRx`) that is no valid component name. Names that still aren't valid are skipped.
+    """
     deployment = payload.get("deployment")
     outer = deployment.get("payload") if isinstance(deployment, dict) else None
     inner = outer.get("deployment") if isinstance(outer, dict) else None
     deployments = inner.get("serviceDeployments") if isinstance(inner, dict) else None
     if not isinstance(deployments, list):
         return None
-    return [
-        item["serviceGivenId"]
-        for item in deployments
-        if isinstance(item, dict)
-        and isinstance(item.get("serviceGivenId"), str)
-        and item.get("type") in FLIGHTCONTROL_SERVICE_TYPES
-        and item.get("status") != FLIGHTCONTROL_UNCHANGED
-    ]
+    names: list[str] = []
+    for item in deployments:
+        if (
+            not isinstance(item, dict)
+            or item.get("type") not in FLIGHTCONTROL_SERVICE_TYPES
+            or item.get("status") == FLIGHTCONTROL_UNCHANGED
+        ):
+            continue
+        name = item.get("serviceName") or item.get("serviceGivenId")
+        if isinstance(name, str) and _COMPONENT_NAME.fullmatch(name) and name not in names:
+            names.append(name)
+    return names

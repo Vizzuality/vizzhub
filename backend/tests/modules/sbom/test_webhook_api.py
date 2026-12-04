@@ -352,6 +352,32 @@ async def test_flightcontrol_expected_components_skip_unchanged_and_managed(
 
 
 @pytest.mark.asyncio
+async def test_flightcontrol_components_use_service_name_not_given_id(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    # Real payloads: serviceGivenId carries a random mixed-case suffix that is no valid
+    # component name; serviceName is the stable, readable one.
+    await _map(db_session, "production", "production", "collector")
+    services = [
+        {
+            "serviceGivenId": "acme-api-6jwYRx",
+            "serviceName": "acme-api",
+            "type": "web",
+            "status": "PROVISIONING",
+        },
+        {
+            "serviceGivenId": "acme-worker-Ab12",
+            "serviceName": "Acme Worker",
+            "type": "worker",
+            "status": "PROVISIONING",
+        },
+    ]
+    await _post(client, _platform_payload(908, "production", **_flightcontrol(services)))
+    event = (await db_session.execute(select(SbomDeployEventDB))).scalar_one()
+    assert event.expected_components == ["acme-api"]
+
+
+@pytest.mark.asyncio
 async def test_flightcontrol_nothing_redeployed_creates_no_event(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
