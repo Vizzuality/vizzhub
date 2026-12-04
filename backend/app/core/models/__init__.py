@@ -25,6 +25,10 @@ from app.core.models.project import (
     ProjectStatus,
     ProjectUpdate,
 )
+from app.core.models.project_github_token import (  # noqa: F401
+    GithubTokenAccessLogDB,
+    ProjectGithubTokenDB,
+)
 from app.core.models.rate import Rate, RateCreate, RateDB
 from app.core.models.service_credential import ServiceCredentialDB
 from app.core.models.user import User, UserDB, UserPublic, UserUpdate

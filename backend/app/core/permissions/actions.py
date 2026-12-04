@@ -20,6 +20,7 @@ class Action:
     PROJECTS_VIEW = "projects:view"
     PROJECTS_EDIT = "projects:edit"
     PROJECTS_MANAGE = "projects:manage"  # edit + create
+    PROJECTS_MANAGE_SECRETS = "projects:manage_secrets"  # no role; admin via "*"
 
     PLAYBOOK_EDIT = "playbook:edit"
 

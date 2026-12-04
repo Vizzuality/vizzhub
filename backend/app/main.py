@@ -24,6 +24,7 @@ from app.core.api import health as health_router
 from app.core.api import jobs as jobs_router
 from app.core.api import oauth as oauth_router
 from app.core.api import programs as programs_router
+from app.core.api import projects_github_token as projects_github_token_router
 from app.core.api import projects_v2 as projects_v2_router
 from app.core.api import rates as rates_router
 from app.core.api import taxonomies as taxonomies_router
@@ -256,6 +257,7 @@ app.include_router(auth_router.router, prefix="/api")
 app.include_router(admin_users_router.router, prefix="/api")
 app.include_router(users_router.router, prefix="/api")
 app.include_router(projects_v2_router.router, prefix="/api/projects", tags=["projects"])
+app.include_router(projects_github_token_router.router, prefix="/api/projects", tags=["projects"])
 app.include_router(programs_router.router, prefix="/api/programs", tags=["programs"])
 app.include_router(oauth_router.router, prefix="/api/oauth", tags=["oauth"])
 app.include_router(

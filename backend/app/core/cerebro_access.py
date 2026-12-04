@@ -109,6 +109,8 @@ NOT_GRANTED: tuple[str, ...] = (
     "oauth_tokens",
     "oauth_states",
     "service_credentials",
+    "project_github_tokens",
+    "github_token_access_log",
     # Private by design
     "anonymous_feedback",
     # Security and operations

@@ -15,6 +15,7 @@ export const Action = {
   PROJECTS_VIEW: 'projects:view',
   PROJECTS_EDIT: 'projects:edit',
   PROJECTS_MANAGE: 'projects:manage',
+  PROJECTS_MANAGE_SECRETS: 'projects:manage_secrets',
 
   PLAYBOOK_EDIT: 'playbook:edit',
 
