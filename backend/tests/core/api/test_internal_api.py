@@ -117,6 +117,23 @@ async def test_list_only_live_with_repo(service_client, db_session) -> None:
     }
 
 
+async def test_list_excludes_empty_repo(service_client, db_session) -> None:
+    await _project(db_session, "Blank", status=ProjectStatus.LIVE, github_repo="")
+    await _project(db_session, "Real", status=ProjectStatus.LIVE, github_repo="acme/real")
+    body = (await service_client.get("/api/internal/projects")).json()
+    assert [p["name"] for p in body] == ["Real"]
+
+
+async def test_percent_encoded_path_is_404_even_with_valid_credential(
+    service_client, project
+) -> None:
+    assert (await service_client.get("/api/internal/projects")).status_code == 200
+    for path in ("/api/%69nternal/projects", f"/api/%69nternal/projects/{project.id}"):
+        response = await service_client.get(path)
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not Found"}
+
+
 async def test_detail_shape(service_client, project) -> None:
     response = await service_client.get(f"/api/internal/projects/{project.id}")
     body = response.json()
@@ -346,7 +363,10 @@ async def test_user_session_jwt_is_not_accepted(client, project) -> None:
 
 
 @pytest_asyncio.fixture
-async def mcp_client(client: AsyncClient, db_session: AsyncSession) -> AsyncClient:
+async def mcp_client(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> AsyncClient:
+    monkeypatch.setattr(get_settings(), "mcp_enabled", True)
     _, secret = await create_credential(db_session, "cerebro", [SCOPE_MCP_READ])
     client.headers["Authorization"] = f"Bearer {secret}"
     return client
@@ -399,3 +419,17 @@ async def test_mcp_token_revoked_401(mcp_client, db_session) -> None:
 async def test_mcp_token_without_credential_401(client) -> None:
     response = await client.post("/api/internal/mcp-token")
     assert response.status_code == 401
+
+
+async def test_mcp_token_503_when_mcp_disabled(mcp_client, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "mcp_enabled", False)
+    response = await mcp_client.post("/api/internal/mcp-token")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "mcp_unavailable"
+
+
+async def test_mcp_token_503_without_jwt_secret(mcp_client, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "jwt_secret_key", "")
+    response = await mcp_client.post("/api/internal/mcp-token")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "mcp_unavailable"

@@ -28,7 +28,22 @@ from app.modules.sbom.public import project_sbom_snapshot
 
 logger = structlog.get_logger()
 
-router = APIRouter()
+INTERNAL_PATH_PREFIX = b"/api/internal/"
+
+
+def _require_literal_internal_path(request: Request) -> None:
+    """404 unless the path was requested literally as /api/internal/....
+
+    The ALB source-IP rule matches the literal (still percent-encoded) path, while Starlette
+    routes on the decoded one: /api/%69nternal/... would skip the ALB rule yet reach these
+    routes. Answer like an unknown route so the bypass reveals nothing.
+    """
+    raw_path = request.scope.get("raw_path") or b""
+    if not raw_path.startswith(INTERNAL_PATH_PREFIX):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
+router = APIRouter(dependencies=[Depends(_require_literal_internal_path)])
 
 DEFAULT_LIMIT = "60/minute"
 TOKEN_LIMIT = "30/minute"
@@ -126,7 +141,11 @@ async def list_projects(
     _log_call(caller, "list_projects")
     result = await db.execute(
         select(ProjectDB)
-        .where(ProjectDB.status == ProjectStatus.LIVE.value, ProjectDB.github_repo.is_not(None))
+        .where(
+            ProjectDB.status == ProjectStatus.LIVE.value,
+            ProjectDB.github_repo.is_not(None),
+            ProjectDB.github_repo != "",
+        )
         .order_by(ProjectDB.name)
     )
     return [_summary(p) for p in result.scalars()]
@@ -242,14 +261,23 @@ async def get_project_github_token(
     return InternalGithubToken(token=revealed.token.get_secret_value(), expires_at=expires_at)
 
 
-@router.post("/mcp-token", responses=AUTH_RESPONSES)
+@router.post(
+    "/mcp-token",
+    responses={**AUTH_RESPONSES, 503: {"description": "mcp_unavailable"}},
+)
 @limiter.limit(MCP_TOKEN_LIMIT, key_func=service_rate_key)
 async def issue_mcp_token(
     request: Request, response: Response, caller: McpReader
 ) -> InternalMcpToken:
     _log_call(caller, "issue_mcp_token")
+    settings = get_settings()
+    if not settings.mcp_enabled or not settings.jwt_secret_key:
+        logger.warning("service_mcp_token_unavailable", caller=caller.name)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="mcp_unavailable"
+        )
     # Same secret the MCP token verifier is built with in main.py.
-    token, expires_at = mint_service_mcp_token(caller.name, get_settings().jwt_secret_key)
+    token, expires_at = mint_service_mcp_token(caller.name, settings.jwt_secret_key)
     logger.info("service_mcp_token_issued", caller=caller.name, expires_at=expires_at.isoformat())
     response.headers["Cache-Control"] = "no-store"
     return InternalMcpToken(access_token=token, expires_at=expires_at)
