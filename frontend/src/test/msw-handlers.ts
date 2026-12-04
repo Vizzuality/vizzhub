@@ -418,6 +418,15 @@ export const handlers = [
   http.get(`${BASE}/projects/copper-opportunities`, () =>
     HttpResponse.json({ detail: 'Copper is not connected' }, { status: 409 }),
   ),
+  http.get(`${BASE}/projects/:id/github-token`, () =>
+    HttpResponse.json({
+      configured: false,
+      last4: null,
+      expires_at: null,
+      updated_at: null,
+      updated_by_name: null,
+    }),
+  ),
   http.get(`${BASE}/projects/:id`, ({ params }) => {
     return HttpResponse.json({ ...defaultProject, id: params.id });
   }),

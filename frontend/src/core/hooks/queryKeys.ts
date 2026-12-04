@@ -19,6 +19,7 @@ export const queryKeys = {
     copperOpportunities: ['projects', 'copper-opportunities'] as const,
     scorecardSummary: ['projects', 'scorecard-summary'] as const,
     detail: (id: string) => ['projects', id] as const,
+    githubToken: (id: string) => ['projects', id, 'github-token'] as const,
     closureDocument: (id: string) => ['projects', id, 'closure-document'] as const,
     budgetPreview: (amount: number, currency: string, startDate: string) =>
       ['projects', 'budget-preview', amount, currency, startDate] as const,

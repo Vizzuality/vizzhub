@@ -1,3 +1,4 @@
+import { ProjectGithubToken } from '@/core/components/ProjectGithubToken';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useNavigationGuard } from '@/core/contexts/NavigationGuardContext';
@@ -1329,6 +1330,7 @@ export default function ProjectForm(): JSX.Element {
                   </div>
                 </CardContent>
               </Card>
+              {isEditMode && id && <ProjectGithubToken projectId={id} />}
             </section>
 
             {/* Budget Lines */}

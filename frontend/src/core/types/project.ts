@@ -144,3 +144,16 @@ export interface ClosureDocument {
   signed_by: string;
   signer_role: string;
 }
+
+export interface GithubTokenStatus {
+  configured: boolean;
+  last4: string | null;
+  expires_at: string | null;
+  updated_at: string | null;
+  updated_by_name: string | null;
+}
+
+export interface GithubTokenInput {
+  token: string;
+  expires_at: string | null;
+}
