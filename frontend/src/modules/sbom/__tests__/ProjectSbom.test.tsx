@@ -459,7 +459,7 @@ describe('CollectorComponentsSection', () => {
     context: '.',
     dockerfile: 'Dockerfile',
     target: null,
-    source: 'manual',
+    source: 'rebuild',
   };
 
   it('is hidden when no environment uses the collector', async () => {
@@ -505,7 +505,39 @@ describe('CollectorComponentsSection', () => {
       context: 'apps/worker',
       dockerfile: 'apps/worker/Dockerfile',
       target: null,
+      source: 'rebuild',
     });
+  });
+
+  it('declares a lockfiles-only component without Dockerfile or target', async () => {
+    useDefaults();
+    useEnvironments([env({ mode: 'collector' })]);
+    let body: unknown = null;
+    server.use(
+      http.post('/api/sbom/projects/p1/collector-components', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(['sbom:view', 'sbom:manage']);
+    await user.click(await screen.findByRole('button', { name: /Add component/ }));
+    await user.type(screen.getByLabelText('Name'), 'client');
+    await user.clear(screen.getByLabelText('Context'));
+    await user.type(screen.getByLabelText('Context'), 'client');
+    await user.selectOptions(screen.getByLabelText('Source'), 'lockfiles');
+    expect(screen.queryByLabelText('Dockerfile')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Build target')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(body).toEqual({
+        name: 'client',
+        context: 'client',
+        dockerfile: 'Dockerfile',
+        target: null,
+        source: 'lockfiles',
+      }),
+    );
   });
 
   it('deletes a component after confirmation', async () => {
@@ -532,7 +564,7 @@ describe('CollectorComponentsSection dialogs', () => {
     useDefaults();
     useEnvironments(
       [env({ mode: 'collector' })],
-      [{ id: 'c1', name: 'api', context: '.', dockerfile: 'Dockerfile', target: null, source: 'manual' }],
+      [{ id: 'c1', name: 'api', context: '.', dockerfile: 'Dockerfile', target: null, source: 'rebuild' }],
     );
     server.use(
       http.delete('/api/sbom/collector-components/c1', () =>

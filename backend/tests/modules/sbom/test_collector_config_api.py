@@ -218,6 +218,7 @@ async def test_collector_component_crud(client: AsyncClient, db_session: AsyncSe
         {"name": "Bad_Name"},
         {"name": "-api"},
         {"name": "a" * 65},
+        {"name": "api", "source": "registry"},
     ],
 )
 async def test_collector_component_validation_400(
@@ -228,6 +229,26 @@ async def test_collector_component_validation_400(
         f"/api/sbom/projects/{project.id}/collector-components", json=payload
     )
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_collector_component_lockfiles_source(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session)
+    url = f"/api/sbom/projects/{project.id}/collector-components"
+
+    created = await client.post(
+        url, json={"name": "client", "context": "client", "source": "lockfiles"}
+    )
+    assert created.status_code == 201
+    assert created.json()["source"] == "lockfiles"
+
+    patched = await client.patch(
+        f"/api/sbom/collector-components/{created.json()['id']}",
+        json={"name": "client", "source": "rebuild"},
+    )
+    assert patched.json()["source"] == "rebuild"
 
 
 @pytest.mark.asyncio

@@ -158,6 +158,7 @@ class PlatformServiceOut(BaseModel):
 
 MappingTarget = Literal["production", "staging", "ignored"]
 CollectionMode = Literal["action", "collector"]
+CollectorSource = Literal["rebuild", "lockfiles"]
 
 
 class EnvironmentNameOut(BaseModel):
@@ -189,6 +190,9 @@ class CollectorComponentIn(BaseModel):
     context: str = Field(default=".", min_length=1, max_length=255)
     dockerfile: str = Field(default="Dockerfile", min_length=1, max_length=255)
     target: str | None = Field(default=None, max_length=64)
+    # rebuild: build the Dockerfile; lockfiles: no build, scan the context's lockfiles
+    # (frontends a platform deploys without an image, e.g. Vercel).
+    source: CollectorSource = "rebuild"
 
     @field_validator("name")
     @classmethod
@@ -213,6 +217,7 @@ class CollectorJobComponent(BaseModel):
     context: str
     dockerfile: str
     target: str | None
+    source: CollectorSource
 
 
 class CollectorFailure(BaseModel):

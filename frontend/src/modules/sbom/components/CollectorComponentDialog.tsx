@@ -12,8 +12,9 @@ import {
 } from '@/shared/components/ui/dialog';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
+import { NativeSelect } from '@/shared/components/ui/native-select';
 import { useSaveCollectorComponent } from '../hooks/useSbom';
-import type { CollectorComponent } from '../types/sbom';
+import type { CollectorComponent, CollectorSource } from '../types/sbom';
 
 interface Props {
   readonly projectId: string;
@@ -35,6 +36,8 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
   const [context, setContext] = useState(component?.context ?? '.');
   const [dockerfile, setDockerfile] = useState(component?.dockerfile ?? 'Dockerfile');
   const [target, setTarget] = useState(component?.target ?? '');
+  const [source, setSource] = useState<CollectorSource>(component?.source ?? 'rebuild');
+  const builds = source === 'rebuild';
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
@@ -45,7 +48,8 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
           name: name.trim(),
           context: context.trim(),
           dockerfile: dockerfile.trim(),
-          target: target.trim() === '' ? null : target.trim(),
+          target: !builds || target.trim() === '' ? null : target.trim(),
+          source,
         },
       },
       { onSuccess: onClose },
@@ -59,7 +63,8 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
           <DialogHeader>
             <DialogTitle>{component ? 'Edit component' : 'Add component'}</DialogTitle>
             <DialogDescription>
-              An image the collector builds from the repository to generate its SBOM.
+              An image the collector builds from the repository to generate its SBOM, or a frontend
+              deployed without an image (Vercel, Netlify) scanned from its lockfiles.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">
@@ -84,26 +89,41 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="collector-dockerfile">Dockerfile</Label>
-            <Input
-              id="collector-dockerfile"
-              required
-              maxLength={255}
-              className="font-mono"
-              value={dockerfile}
-              onChange={(e) => setDockerfile(e.target.value)}
-            />
+            <Label htmlFor="collector-source">Source</Label>
+            <NativeSelect
+              id="collector-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value as CollectorSource)}
+            >
+              <option value="rebuild">Build the Dockerfile</option>
+              <option value="lockfiles">Lockfiles only (no build)</option>
+            </NativeSelect>
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="collector-target">Build target</Label>
-            <Input
-              id="collector-target"
-              maxLength={64}
-              className="font-mono"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            />
-          </div>
+          {builds && (
+            <>
+              <div className="space-y-1">
+                <Label htmlFor="collector-dockerfile">Dockerfile</Label>
+                <Input
+                  id="collector-dockerfile"
+                  required
+                  maxLength={255}
+                  className="font-mono"
+                  value={dockerfile}
+                  onChange={(e) => setDockerfile(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="collector-target">Build target</Label>
+                <Input
+                  id="collector-target"
+                  maxLength={64}
+                  className="font-mono"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                />
+              </div>
+            </>
+          )}
           {save.isError && (
             <p role="alert" className="text-sm text-destructive">
               {saveError(save.error)}
@@ -119,7 +139,7 @@ export function CollectorComponentDialog({ projectId, component, onClose }: Prop
                 save.isPending ||
                 name.trim() === '' ||
                 context.trim() === '' ||
-                dockerfile.trim() === ''
+                (builds && dockerfile.trim() === '')
               }
             >
               Save

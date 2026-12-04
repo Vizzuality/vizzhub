@@ -121,13 +121,16 @@ export interface EnvironmentMappingInput {
   mode: EnvironmentMode;
 }
 
+/** rebuild: build the Dockerfile; lockfiles: no build, scan the context's lockfiles. */
+export type CollectorSource = 'rebuild' | 'lockfiles';
+
 export interface CollectorComponent {
   id: string;
   name: string;
   context: string;
   dockerfile: string;
   target: string | null;
-  source: string;
+  source: CollectorSource;
 }
 
 export interface CollectorComponentInput {
@@ -135,4 +138,5 @@ export interface CollectorComponentInput {
   context: string;
   dockerfile: string;
   target: string | null;
+  source: CollectorSource;
 }

@@ -86,7 +86,9 @@ export function CollectorComponentsSection({ projectId }: Props): JSX.Element | 
               <tr key={c.id} className="border-b last:border-0">
                 <td className="px-3 py-2">{c.name}</td>
                 <td className="px-3 py-2 font-mono">{c.context}</td>
-                <td className="px-3 py-2 font-mono">{c.dockerfile}</td>
+                <td className="px-3 py-2 font-mono">
+                  {c.source === 'lockfiles' ? '-' : c.dockerfile}
+                </td>
                 <td className="px-3 py-2 font-mono">{c.target ?? '-'}</td>
                 <td className="px-3 py-2 text-muted-foreground">{c.source}</td>
                 {canManage && (

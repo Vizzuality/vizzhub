@@ -119,7 +119,12 @@ async def _event(
 
 
 async def _component(
-    db: AsyncSession, project: ProjectDB, name: str, context: str = "svc", target: str | None = None
+    db: AsyncSession,
+    project: ProjectDB,
+    name: str,
+    context: str = "svc",
+    target: str | None = None,
+    source: str = "rebuild",
 ) -> None:
     db.add(
         SbomCollectorComponentDB(
@@ -128,6 +133,7 @@ async def _component(
             context=context,
             dockerfile="docker/Dockerfile",
             target=target,
+            source=source,
         )
     )
     await db.flush()
@@ -236,12 +242,14 @@ async def test_returns_missing_components_only(
         "context": "backend",
         "dockerfile": "docker/Dockerfile",
         "target": "prod",
+        "source": "rebuild",
     }
     assert by_name["cron"] == {
         "name": "cron",
         "context": ".",
         "dockerfile": "Dockerfile",
         "target": None,
+        "source": "rebuild",
     }
 
 
@@ -256,6 +264,19 @@ async def test_defaults_to_configured_components_and_skips_exhausted(
 
     jobs = (await _get(client)).json()
     assert [c["name"] for c in jobs[0]["components"]] == ["web"]
+
+
+async def test_job_components_carry_their_source(
+    client: AsyncClient, db_session: AsyncSession, oidc: dict[str, OidcClaims], configured: None
+) -> None:
+    project = await _project(db_session)
+    await _component(db_session, project, "api")
+    await _component(db_session, project, "client", context="client", source="lockfiles")
+    await _event(db_session, deployment_id=1)
+    await db_session.commit()
+
+    components = (await _get(client)).json()[0]["components"]
+    assert {c["name"]: c["source"] for c in components} == {"api": "rebuild", "client": "lockfiles"}
 
 
 async def test_event_with_nothing_left_is_skipped(

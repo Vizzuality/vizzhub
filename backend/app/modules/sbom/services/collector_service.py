@@ -105,6 +105,7 @@ def _component(name: str, row: SbomCollectorComponentDB | None) -> CollectorJobC
         context=row.context if row else DEFAULT_CONTEXT,
         dockerfile=row.dockerfile if row else DEFAULT_DOCKERFILE,
         target=row.target if row else None,
+        source=row.source if row else "rebuild",
     )
 
 
