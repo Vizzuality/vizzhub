@@ -120,6 +120,30 @@ async def _notify_item(
         return False
 
 
+async def _notify_missing(db: AsyncSession, to_notify: list[MissingSbom], now: datetime) -> int:
+    """Alert each missing SBOM; returns how many alerts were sent."""
+    alert_definition = await _enabled_alert(db)
+    if alert_definition is None:
+        # Not queued while the alert is off: enabling it later must not flush a
+        # backlog of old deploys. A Slack misconfiguration, instead, retries.
+        for item in to_notify:
+            item.event.notified_at = now
+        await db.commit()
+        logger.info("sbom_missing_suppressed", count=len(to_notify))
+        return 0
+    config = await _resolve_alert_config(db, alert_definition)
+    if config is None:
+        return 0
+    alert_id, bot_token, channel_id = config
+    # Read ids up front: a rollback expires every loaded row.
+    deployment_ids = [(i, i.event.deployment_id) for i in to_notify]
+    sent = 0
+    for item, deployment_id in deployment_ids:
+        if await _notify_item(db, alert_id, bot_token, channel_id, item, deployment_id):
+            sent += 1
+    return sent
+
+
 async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
     db: AsyncSession = ctx["db"]
     job_run = await start_job_run(db, "check_sbom_coverage")
@@ -132,24 +156,7 @@ async def check_sbom_coverage(ctx: dict) -> dict[str, Any]:
         await db.commit()
 
         to_notify = await unnotified_missing(db, now)
-        alerts_sent = 0
-        alert_definition = await _enabled_alert(db) if to_notify else None
-        if to_notify and alert_definition is None:
-            # Not queued while the alert is off: enabling it later must not flush a
-            # backlog of old deploys. A Slack misconfiguration, instead, retries.
-            for item in to_notify:
-                item.event.notified_at = now
-            await db.commit()
-            logger.info("sbom_missing_suppressed", count=len(to_notify))
-        elif to_notify and alert_definition is not None:
-            config = await _resolve_alert_config(db, alert_definition)
-            if config is not None:
-                alert_id, bot_token, channel_id = config
-                # Read ids up front: a rollback expires every loaded row.
-                deployment_ids = [(i, i.event.deployment_id) for i in to_notify]
-                for item, deployment_id in deployment_ids:
-                    if await _notify_item(db, alert_id, bot_token, channel_id, item, deployment_id):
-                        alerts_sent += 1
+        alerts_sent = await _notify_missing(db, to_notify, now) if to_notify else 0
 
         await db.refresh(job_run)
         job_run.projects_checked = check.checked
