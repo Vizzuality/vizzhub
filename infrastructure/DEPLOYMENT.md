@@ -177,6 +177,24 @@ hub.vizzuality.com → [alb_dns_name from output]
 
 ---
 
+## Internal ALB (`/api/internal/*`)
+
+`internal_alb.tf` serves `/api/internal/*` at `internal.hub.vizzuality.com`, reachable only
+from Cerebro's security group (`cerebro_security_group_name`, default `cerebro-host`, must
+exist in the VPC). Its certificate needs a hand-added validation CNAME, so apply in two steps:
+
+```bash
+tofu apply -var-file=environments/prod.tfvars -target=aws_acm_certificate.internal
+tofu output internal_acm_validation_record   # add this CNAME at the DNS provider, wait for ISSUED
+tofu apply -var-file=environments/prod.tfvars
+```
+
+The second plan must only add resources and update in place (EC2 SG, logs bucket policy);
+stop on any destroy or replace. The name resolves through a private hosted zone in the VPC:
+no public DNS record is needed.
+
+---
+
 ## Phase 8: Configure GitHub Actions
 
 Get the values:

@@ -36,6 +36,35 @@ resource "aws_security_group" "alb" {
   }
 }
 
+# Security Group - Internal ALB (/api/internal/* for Cerebro)
+resource "aws_security_group" "internal_alb" {
+  name        = "${var.project_name}-internal-alb-sg"
+  description = "Security group for the internal Application Load Balancer"
+  vpc_id      = aws_vpc.main.id
+
+  # HTTPS from Cerebro's host only
+  ingress {
+    description     = "HTTPS from Cerebro"
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    security_groups = [data.aws_security_group.cerebro.id]
+  }
+
+  # Outbound: backend port inside the VPC (a reference to the EC2 SG would form a cycle)
+  egress {
+    description = "Backend in VPC"
+    from_port   = 8000
+    to_port     = 8000
+    protocol    = "tcp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
+  }
+
+  tags = {
+    Name = "${var.project_name}-internal-alb-sg"
+  }
+}
+
 # Security Group - EC2
 resource "aws_security_group" "ec2" {
   name        = "${var.project_name}-ec2-sg"
@@ -58,6 +87,15 @@ resource "aws_security_group" "ec2" {
     to_port         = 5173
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
+  }
+
+  # Backend from the internal ALB (/api/internal/*)
+  ingress {
+    description     = "Backend from internal ALB"
+    from_port       = 8000
+    to_port         = 8000
+    protocol        = "tcp"
+    security_groups = [aws_security_group.internal_alb.id]
   }
 
   # No SSH - admin via SSM only

@@ -97,6 +97,12 @@ variable "playbook_domain_name" {
   default     = "playbook.vizzuality.com"
 }
 
+variable "internal_domain_name" {
+  description = "Domain name of the internal ALB (private hosted zone in the VPC)"
+  type        = string
+  default     = "internal.hub.vizzuality.com"
+}
+
 # GitHub OIDC
 variable "github_org" {
   description = "GitHub organization name"
@@ -109,18 +115,10 @@ variable "github_repo" {
 }
 
 # Cerebro
-variable "cerebro_egress_cidr" {
-  description = "Cerebro's Elastic IP in CIDR form (e.g. x.x.x.x/32). Empty keeps /api/internal/* closed to everyone."
+variable "cerebro_security_group_name" {
+  description = "Name of Cerebro's host security group (same VPC, managed elsewhere); the only source allowed on the internal ALB"
   type        = string
-  default     = ""
-
-  validation {
-    condition = var.cerebro_egress_cidr == "" || (
-      can(regex("^\\d{1,3}(\\.\\d{1,3}){3}/32$", var.cerebro_egress_cidr)) &&
-      can(cidrhost(var.cerebro_egress_cidr, 0))
-    )
-    error_message = "cerebro_egress_cidr must be empty or a single IPv4 address as /32, such as 203.0.113.10/32."
-  }
+  default     = "cerebro-host"
 }
 
 # Monitoring

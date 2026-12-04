@@ -603,7 +603,7 @@ Tools read the caller with `get_mcp_user()`, which resolves the identity from th
 
 ### Service identities (machine callers)
 
-A machine caller such as the Cerebro agent platform does not go through OAuth (the SDK's `/token` has no `client_credentials` grant). It holds a service credential (`vzh_svc_…`, managed with `backend/scripts/service_credentials.py`) with the `mcp:read` scope and calls `POST /api/internal/mcp-token` with it as a Bearer token. The endpoint mints a 15-minute MCP JWT (`sub: service:<name>`, claim `service: true`, `scopes: ["read"]`) signed with `JWT_SECRET_KEY`, and the caller uses it on `/mcp` like any other access token. It answers `503 mcp_unavailable` when MCP is disabled or no signing secret is set. `/api/internal/*` is reachable only from the caller's egress IP (ALB rule).
+A machine caller such as the Cerebro agent platform does not go through OAuth (the SDK's `/token` has no `client_credentials` grant). It holds a service credential (`vzh_svc_…`, managed with `backend/scripts/service_credentials.py`) with the `mcp:read` scope and calls `POST /api/internal/mcp-token` with it as a Bearer token. The endpoint mints a 15-minute MCP JWT (`sub: service:<name>`, claim `service: true`, `scopes: ["read"]`) signed with `JWT_SECRET_KEY`, and the caller uses it on `/mcp` like any other access token. It answers `503 mcp_unavailable` when MCP is disabled or no signing secret is set. `/api/internal/*` is served only at `https://internal.hub.vizzuality.com` (internal ALB, reachable from Cerebro's security group); the public ALB answers 404 for it.
 
 What a service identity can do (`mcp_server/auth/service_access.py`):
 

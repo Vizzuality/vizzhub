@@ -38,7 +38,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "assets" {
   }
 }
 
-# Access logging (S3 access logs for assets, plus ALB access logs under alb/)
+# Access logging (S3 access logs for assets, plus ALB access logs under alb/ and alb-internal/)
 # ALB delivery is done by the regional ELB service account, resolved per region.
 data "aws_elb_service_account" "main" {}
 
@@ -112,8 +112,11 @@ resource "aws_s3_bucket_policy" "assets_logs_https_only" {
         Principal = {
           AWS = data.aws_elb_service_account.main.arn
         }
-        Action   = "s3:PutObject"
-        Resource = "${aws_s3_bucket.assets_logs.arn}/alb/AWSLogs/${var.aws_account_id}/*"
+        Action = "s3:PutObject"
+        Resource = [
+          "${aws_s3_bucket.assets_logs.arn}/alb/AWSLogs/${var.aws_account_id}/*",
+          "${aws_s3_bucket.assets_logs.arn}/alb-internal/AWSLogs/${var.aws_account_id}/*",
+        ]
       }
     ]
   })
@@ -189,7 +192,7 @@ resource "aws_s3_bucket_policy" "assets_cloudfront" {
         Principal = {
           Service = "cloudfront.amazonaws.com"
         }
-        Action   = "s3:GetObject"
+        Action = "s3:GetObject"
         Resource = [
           "${aws_s3_bucket.assets.arn}/playbook/*",
           "${aws_s3_bucket.assets.arn}/iso-docs/*",

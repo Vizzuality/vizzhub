@@ -21,6 +21,22 @@ output "acm_validation_record" {
   }
 }
 
+output "internal_acm_validation_record" {
+  description = "ACM certificate validation CNAME for internal.hub.vizzuality.com (add to DNS)"
+  value = {
+    for dvo in aws_acm_certificate.internal.domain_validation_options : dvo.domain_name => {
+      name  = dvo.resource_record_name
+      type  = dvo.resource_record_type
+      value = dvo.resource_record_value
+    }
+  }
+}
+
+output "internal_alb_dns_name" {
+  description = "Internal ALB DNS name (resolved privately as internal.hub.vizzuality.com in the VPC)"
+  value       = aws_lb.internal.dns_name
+}
+
 output "acm_certificate_status" {
   description = "ACM certificate status"
   value       = aws_acm_certificate.main.status

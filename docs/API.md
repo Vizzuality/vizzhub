@@ -1256,6 +1256,10 @@ Platform services are also returned by `/sbom/search` (same scope rules as image
 Read-only endpoints for machine callers (the Cerebro agent platform) under `/api/internal`.
 They do not accept user sessions: every request needs a service credential.
 
+Base URL: `https://internal.hub.vizzuality.com`. It is served by an internal load balancer
+reachable only from Cerebro's network (its security group in the VPC); the public
+`https://hub.vizzuality.com/api/internal/*` always answers 404.
+
 ```http
 Authorization: Bearer <service credential>
 ```
