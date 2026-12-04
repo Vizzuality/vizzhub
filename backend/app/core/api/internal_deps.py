@@ -3,12 +3,11 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import structlog
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import HTTPException, Request, status
 from slowapi.util import get_remote_address
 
 from app.core.api.deps import DBSession
 from app.core.services.service_credential_service import (
-    CREDENTIAL_PREFIX,
     PREFIX_LENGTH,
     authenticate,
 )
@@ -32,9 +31,10 @@ def _bearer_token(request: Request) -> str | None:
 
 
 def service_rate_key(request: Request) -> str:
-    token = _bearer_token(request)
-    if token and token.startswith(CREDENTIAL_PREFIX):
-        return "svc:" + token[:PREFIX_LENGTH]
+    """Rate-limit bucket: the authenticated credential, never the unverified header."""
+    caller: ServiceCaller | None = getattr(request.state, "service_caller", None)
+    if caller is not None:
+        return f"svc:{caller.name}"
     return get_remote_address(request)
 
 
@@ -53,6 +53,8 @@ def require_service_scope(scope: str) -> Callable[..., Awaitable[ServiceCaller]]
                 detail="invalid_service_credential",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        caller = ServiceCaller(id=record.id, name=record.name, scopes=frozenset(record.scopes))
+        request.state.service_caller = caller
         if scope not in record.scopes:
             logger.warning(
                 "service_auth_failed",
@@ -61,9 +63,6 @@ def require_service_scope(scope: str) -> Callable[..., Awaitable[ServiceCaller]]
                 scope=scope,
             )
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="missing_scope")
-        return ServiceCaller(id=record.id, name=record.name, scopes=frozenset(record.scopes))
+        return caller
 
     return dependency
-
-
-__all__ = ["Depends", "ServiceCaller", "require_service_scope", "service_rate_key"]
