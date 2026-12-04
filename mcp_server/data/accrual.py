@@ -27,17 +27,29 @@ from app.modules.accrual.public import (
     dates_diverged,
     get_current_period,
     line_health,
+    window_month_gaps,
 )
 
 WINDOW_NOTE = (
+    "Dates are months (YYYY-MM): cells are monthly, so days never matter. "
     "recognition_window is when revenue is recognised; it can differ from the tracker "
-    "project's start/end dates by design. Only team_budget lines derive it from the project."
+    "project's months by design. Only team_budget lines derive it from the project. "
+    "Accrual periods are yearly and closed by hand: months before open_period_start are "
+    "frozen; elapsed months of the open period count as recognized but can still change."
 )
 _ISSUE_STATUSES = ("warning", "critical")
 
 
 def _ym(year: int, month: int) -> str:
     return f"{year:04d}-{month:02d}"
+
+
+def _month(value: date | str | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = date.fromisoformat(value)
+    return _ym(value.year, value.month)
 
 
 def _months_in(start: date, end: date) -> set[tuple[int, int]]:
@@ -51,7 +63,7 @@ def _months_in(start: date, end: date) -> set[tuple[int, int]]:
 
 async def _open_period_start(session: AsyncSession) -> str | None:
     period = await get_current_period(session)
-    return period.start_date.isoformat() if period else None
+    return _month(period.start_date) if period else None
 
 
 def _effective_rate(line: dict) -> str | None:
@@ -103,7 +115,10 @@ async def get_grid(
                 {"id": p["id"], "code": p["code"], "name": p["name"], "status": p["status"]}
                 for p in line["projects"]
             ],
-            "recognition_window": {"start": line["window_start"], "end": line["window_end"]},
+            "recognition_window": {
+                "start": _month(line["window_start"]),
+                "end": _month(line["window_end"]),
+            },
             "value_eur": line["value_eur"],
             "value_orig": line["value_orig"],
             "currency": line["currency"],
@@ -173,8 +188,8 @@ async def get_line(session: AsyncSession, line_id: UUID) -> dict | None:
         "currency": line.currency,
         "rate_override": str(line.rate) if line.rate is not None else None,
         "recognition_window": {
-            "start": line.window_start.isoformat() if line.window_start else None,
-            "end": line.window_end.isoformat() if line.window_end else None,
+            "start": _month(line.window_start),
+            "end": _month(line.window_end),
         },
         "projects": [
             {
@@ -182,8 +197,8 @@ async def get_line(session: AsyncSession, line_id: UUID) -> dict | None:
                 "code": p.code,
                 "name": p.name,
                 "status": p.status,
-                "tracker_start_date": p.start_date.isoformat() if p.start_date else None,
-                "tracker_end_date": p.end_date.isoformat() if p.end_date else None,
+                "tracker_start_month": _month(p.start_date),
+                "tracker_end_month": _month(p.end_date),
             }
             for p, _ in projects
         ],
@@ -224,6 +239,24 @@ def _gap_detail(line: AccrualLineDB, health: dict, total: Decimal) -> str:
     return detail
 
 
+def _shift(months: int, edge: str) -> str | None:
+    if months == 0:
+        return None
+    unit = "month" if abs(months) == 1 else "months"
+    return f"{edge}s {abs(months)} {unit} {'later' if months > 0 else 'earlier'}"
+
+
+def _out_of_sync_detail(line: AccrualLineDB, project: ProjectDB) -> str:
+    window = f"{_month(line.window_start)} → {_month(line.window_end)}"
+    tracker = f"{_month(project.start_date)} → {_month(project.end_date)}"
+    detail = f"team_budget window {window} vs project {project.code or project.name} {tracker}"
+    gaps = window_month_gaps(line, project)
+    if gaps is None:
+        return detail
+    shifts = [s for s in (_shift(gaps[0], "start"), _shift(gaps[1], "end")) if s]
+    return f"{detail}: the line {' and '.join(shifts)} than the project"
+
+
 def _line_issues(
     line: AccrualLineDB, projects: list, cells: list[AccrualCellDB]
 ) -> list[tuple[str, str]]:
@@ -233,12 +266,7 @@ def _line_issues(
     if health["status"] in _ISSUE_STATUSES:
         issues.append(("scheduling_gap", _gap_detail(line, health, total)))
     if dates_diverged(line, projects):
-        project = projects[0][0]
-        issues.append((
-            "derived_window_out_of_sync",
-            f"team_budget line window {line.window_start}–{line.window_end} vs project "
-            f"{project.code or project.name} {project.start_date}–{project.end_date}",
-        ))
+        issues.append(("derived_window_out_of_sync", _out_of_sync_detail(line, projects[0][0])))
     if not projects:
         issues.append(("unlinked_line", "not linked to any project"))
     if line.window_start is None or line.window_end is None:

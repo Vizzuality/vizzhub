@@ -7,6 +7,7 @@ Called at enqueue time to produce descriptions like
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
@@ -18,7 +19,7 @@ from app.core.models.project import ProjectDB
 from app.core.models.user import UserDB
 from app.core.services.content_version_service import ContentVersionService
 from app.core.sql_helpers import user_display_name_expr
-from app.modules.accrual.public import AccrualCellDB, AccrualLineDB
+from app.modules.accrual.public import AccrualCellDB, AccrualLineDB, get_current_period
 from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.page_version import IsoDocVersionDB
 from app.modules.playbook.models.node import PlaybookNodeDB
@@ -34,6 +35,9 @@ _playbook_versions = ContentVersionService(
     model_class=PlaybookPageVersionDB,
     entity_fk_field="node_id",
 )
+
+# A summary line starting with this is surfaced as a warning in the write tool's reply.
+WARNING_PREFIX = "⚠ "
 
 Generator = Callable[
     [AsyncSession, str | None, dict],
@@ -405,28 +409,92 @@ def _accrual_label(line: AccrualLineDB | None, target: str | None) -> str:
     return f"**{line.name}**{code}"
 
 
+def _ym_index(year: int, month: int) -> int:
+    return year * 12 + month - 1
+
+
+def _ym_label(index: int) -> str:
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def _month_of(value: date | None) -> str:
+    return f"{value.year:04d}-{value.month:02d}" if value else "undated"
+
+
+def _window_indexes(start: date | None, end: date | None) -> set[int]:
+    if start is None or end is None:
+        return set()
+    return set(range(_ym_index(start.year, start.month), _ym_index(end.year, end.month) + 1))
+
+
+async def _elapsed_open_months(session: AsyncSession) -> set[int]:
+    """Months of the open period that have already elapsed: shown as recognized in the
+    dashboard, not frozen, so a write still changes them."""
+    period = await get_current_period(session)
+    if period is None:
+        return set()
+    today = date.today()
+    first = _ym_index(period.start_date.year, period.start_date.month)
+    return set(range(first, _ym_index(today.year, today.month)))
+
+
+def _months_warning(months: set[int]) -> str | None:
+    if not months:
+        return None
+    labels = [_ym_label(m) for m in sorted(months)]
+    shown = ", ".join(labels[:12]) + (f" +{len(labels) - 12} more" if len(labels) > 12 else "")
+    return (
+        f"{WARNING_PREFIX}Changes months already elapsed in the open period (shown as "
+        f"recognized, not frozen): {shown}"
+    )
+
+
+async def _with_elapsed_warning(session: AsyncSession, summary: str, months: set[int]) -> str:
+    warning = _months_warning(months & await _elapsed_open_months(session))
+    return f"{summary}\n{warning}" if warning else summary
+
+
 async def _accrual_move_line(session: AsyncSession, target: str | None, payload: dict) -> str:
     line = await _accrual_line(session, target)
-    old = f"{line.window_start} → {line.window_end}" if line else "unknown"
-    return (
-        f"Move accrual line {_accrual_label(line, target)} from {old} to "
-        f"{payload.get('window_start')} → {payload.get('window_end')}: cells outside the new "
+    old = (
+        f"{_month_of(line.window_start)} → {_month_of(line.window_end)}" if line else "unknown"
+    )
+    new = (
+        f"{_month_of(date.fromisoformat(payload['window_start']))} → "
+        f"{_month_of(date.fromisoformat(payload['window_end']))}"
+    )
+    summary = (
+        f"Move accrual line {_accrual_label(line, target)} from {old} to {new}: cells outside "
+        f"the new "
         f"window are deleted and {_eur(line.value_eur) if line else 'its value'} is "
         "redistributed over it"
     )
+    new_months = _window_indexes(
+        date.fromisoformat(payload["window_start"]), date.fromisoformat(payload["window_end"])
+    )
+    old_months = _window_indexes(line.window_start, line.window_end) if line else set()
+    return await _with_elapsed_warning(session, summary, new_months | old_months)
 
 
 async def _accrual_set_cells(session: AsyncSession, target: str | None, payload: dict) -> str:
     line = await _accrual_line(session, target)
     cells = payload.get("cells") or {}
     current: dict[str, Decimal] = {}
+    frozen: set[str] = set()
     if line is not None:
         rows = await session.execute(
-            select(AccrualCellDB.year, AccrualCellDB.month, AccrualCellDB.amount).where(
-                AccrualCellDB.line_id == line.id
-            )
+            select(
+                AccrualCellDB.year,
+                AccrualCellDB.month,
+                AccrualCellDB.amount,
+                AccrualCellDB.is_frozen,
+            ).where(AccrualCellDB.line_id == line.id)
         )
-        current = {f"{y:04d}-{m:02d}": a for y, m, a in rows.all()}
+        for y, m, amount, is_frozen in rows.all():
+            current[f"{y:04d}-{m:02d}"] = amount
+            if is_frozen:
+                frozen.add(f"{y:04d}-{m:02d}")
+    frozen &= set(cells)
     changes = [
         f"{month} {_eur(current.get(month, 0))} → {_eur(amount)}"
         for month, amount in cells.items()
@@ -434,10 +502,17 @@ async def _accrual_set_cells(session: AsyncSession, target: str | None, payload:
     shown = "; ".join(changes[:6]) + (f"; +{len(changes) - 6} more" if len(changes) > 6 else "")
     old_total = sum((current.get(m, Decimal("0")) for m in cells), Decimal("0"))
     new_total = sum((Decimal(str(a)) for a in cells.values()), Decimal("0"))
-    return (
+    summary = (
         f"Set {len(cells)} month(s) on accrual line {_accrual_label(line, target)}: {shown} "
         f"(those months {_eur(old_total)} → {_eur(new_total)})"
     )
+    if frozen:
+        summary += (
+            f"\n{WARNING_PREFIX}Frozen month(s) {', '.join(sorted(frozen))}: closed period, "
+            "the command will fail and write nothing"
+        )
+    months = {_ym_index(*(int(p) for p in month.split("-"))) for month in cells}
+    return await _with_elapsed_warning(session, summary, months)
 
 
 async def _accrual_redistribute_line(
@@ -446,10 +521,12 @@ async def _accrual_redistribute_line(
     line = await _accrual_line(session, target)
     scope = "overwriting manual overrides" if payload.get("force") else "keeping manual overrides"
     value = _eur(line.value_eur) if line else "its value"
-    return (
+    summary = (
         f"Redistribute {value} of accrual line {_accrual_label(line, target)} evenly over "
         f"the open months of its window ({scope}; frozen months untouched)"
     )
+    months = _window_indexes(line.window_start, line.window_end) if line else set()
+    return await _with_elapsed_warning(session, summary, months)
 
 
 async def _accrual_update_line(session: AsyncSession, target: str | None, payload: dict) -> str:
@@ -465,7 +542,12 @@ async def _accrual_update_line(session: AsyncSession, target: str | None, payloa
         else:
             changes.append(f"{key} {before} → {after}")
     note = " (value_eur recomputed and open months redistributed)" if "rate" in payload else ""
-    return f"Update accrual line {_accrual_label(line, target)}: {', '.join(changes)}{note}"
+    summary = f"Update accrual line {_accrual_label(line, target)}: {', '.join(changes)}{note}"
+    if "rate" not in payload or line is None:
+        return summary
+    return await _with_elapsed_warning(
+        session, summary, _window_indexes(line.window_start, line.window_end)
+    )
 
 
 async def _accrual_project_link(

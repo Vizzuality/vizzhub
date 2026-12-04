@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.program import ProgramDB
 from app.core.models.project import ProjectDB
+from app.core.models.user import UserDB
+from app.modules.accrual.models.accrual_period import AccrualPeriodDB
 from app.modules.accrual.public import (
     AccrualCellDB,
     AccrualLineDB,
@@ -135,11 +137,11 @@ async def test_grid_rejects_wide_ranges(db_session, seed) -> None:
 @pytest.mark.asyncio
 async def test_get_line_shows_window_and_tracker_dates_side_by_side(db_session, seed) -> None:
     data = await _call(db_session, "accrual_get_line", {"line_id": str(seed["excel"].id)})
-    assert data["recognition_window"] == {"start": "2026-01-01", "end": "2026-12-31"}
+    assert data["recognition_window"] == {"start": "2026-01", "end": "2026-12"}
     project = data["projects"][0]
-    assert (project["tracker_start_date"], project["tracker_end_date"]) == (
-        "2025-06-01",
-        "2027-03-31",
+    assert (project["tracker_start_month"], project["tracker_end_month"]) == (
+        "2025-06",
+        "2027-03",
     )
     assert data["derived_window_out_of_sync"] is False
     assert len(data["cells"]) == 12
@@ -284,8 +286,67 @@ async def test_summaries_show_before_and_after(db_session, seed) -> None:
         {"window_start": "2026-07-01", "window_end": "2026-12-31"},
     )
     assert "**GMW contract** (GMW.1.A)" in move
-    assert "2026-01-01 → 2026-12-31" in move
+    assert "from 2026-01 → 2026-12 to 2026-07 → 2026-12" in move
     cells = await generate_summary(
         db_session, "accrual", "set_cells", str(line.id), {"cells": {"2026-03": "250"}}
     )
     assert "2026-03 €100.00 → €250.00" in cells
+
+
+@pytest.mark.asyncio
+async def test_out_of_sync_detail_counts_months(db_session, seed) -> None:
+    data = await _call(db_session, "accrual_find_inconsistencies", {"year": 2026})
+    [issue] = data["issues"]["derived_window_out_of_sync"]
+    # Window 2026-01 → 2026-12 vs project 2025-06 → 2027-03.
+    assert "2026-01 → 2026-12 vs project GMW.1 2025-06 → 2027-03" in issue["detail"]
+    assert "starts 7 months later and ends 3 months earlier" in issue["detail"]
+
+
+async def _open_period(session: AsyncSession, start: date) -> None:
+    session.add(AccrualPeriodDB(start_date=start, status="open"))
+    await session.commit()
+
+
+async def _queue(db_session: AsyncSession, tool: str, args: dict) -> dict:
+    """Call a write tool as a real admin user (the command queue stores requested_by)."""
+    admin = UserDB(email="ceo@example.com", first_name="Ce", last_name="O", active=True)
+    db_session.add(admin)
+    await db_session.commit()
+    ctx = McpUserContext(user_id=str(admin.id), email=admin.email, permissions=["*"])
+    server = create_mcp_server()
+    async with override_mcp_user(ctx), override_session(db_session):
+        result = await server.call_tool(tool, args)
+    return json.loads(result[0][0].text)
+
+
+@pytest.mark.asyncio
+async def test_set_cells_warns_about_elapsed_open_months(db_session, seed) -> None:
+    today = date.today()
+    await _open_period(db_session, date(today.year, 1, 1))
+    elapsed = f"{today.year}-01"
+    upcoming = f"{today.year + 1}-01"
+    reply = await _queue(
+        db_session,
+        "accrual_set_cells",
+        {"line_id": str(seed["gap"].id), "amounts_eur": {elapsed: 10, upcoming: 5}},
+    )
+    if today.month == 1:
+        assert "warnings" not in reply
+        return
+    [warning] = reply["warnings"]
+    assert elapsed in warning
+    assert upcoming not in warning
+    assert "Explain every warning" in reply["message"]
+    assert "⚠ Changes months already elapsed" in reply["summary"]
+
+
+@pytest.mark.asyncio
+async def test_link_project_has_no_warning(db_session, seed) -> None:
+    await _open_period(db_session, date(date.today().year, 1, 1))
+    reply = await _queue(
+        db_session,
+        "accrual_link_project",
+        {"line_id": str(seed["gap"].id), "project_id": str(seed["project"].id)},
+    )
+    assert reply["status"] == "queued"
+    assert "warnings" not in reply

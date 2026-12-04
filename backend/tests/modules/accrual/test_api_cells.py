@@ -936,3 +936,28 @@ async def test_redistribute_include_frozen_admin_rewrites_frozen(
     assert jan["is_frozen"] is True
     assert Decimal(jan["amount"]) == Decimal("200.00")  # 2400 / 12
     assert Decimal(jan["frozen_eur_amount"]) == Decimal("200.00")  # synced
+
+
+def test_dates_diverged_compares_whole_months() -> None:
+    from app.core.models.project import ProjectDB
+    from app.modules.accrual.services.grid_service import dates_diverged, window_month_gaps
+
+    project = ProjectDB(name="P", start_date=date(2026, 1, 15), end_date=date(2030, 8, 31))
+    same_months = AccrualLineDB(
+        name="L",
+        source=LineSource.TEAM_BUDGET.value,
+        value_eur=Decimal("1"),
+        window_start=date(2026, 1, 1),
+        window_end=date(2030, 8, 1),
+    )
+    one_month_more = AccrualLineDB(
+        name="L",
+        source=LineSource.TEAM_BUDGET.value,
+        value_eur=Decimal("1"),
+        window_start=date(2026, 1, 1),
+        window_end=date(2030, 9, 1),
+    )
+
+    assert dates_diverged(same_months, [(project, None)]) is False
+    assert dates_diverged(one_month_more, [(project, None)]) is True
+    assert window_month_gaps(one_month_more, project) == (0, 1)

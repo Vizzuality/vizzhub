@@ -330,7 +330,7 @@ FUTURE. Deletes a person's planned weeks on a project from `from_week` (default:
 
 ### Accrual (admin only)
 
-All accrual tools require the admin role (`*`). A line is the revenue-recognition unit; its `recognition_window` may differ from the tracker project's dates by design (only `team_budget` lines derive it from the project). Months before the open period are frozen and no MCP write changes them. Details in `docs/mcp/vizzhub-skill.md`.
+All accrual tools require the admin role (`*`). A line is the revenue-recognition unit; its `recognition_window` may differ from the tracker project's dates by design (only `team_budget` lines derive it from the project). Dates are output as months (`YYYY-MM`). Periods are yearly and closed by hand: months before the open period are frozen and no MCP write changes them; elapsed months of the open period are editable, and a write that touches them returns a `warnings` list (also shown in the approval summary). Details in `docs/mcp/vizzhub-skill.md`.
 
 | Tool | Kind | Purpose |
 |------|------|---------|

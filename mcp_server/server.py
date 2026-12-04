@@ -50,10 +50,12 @@ happen. A month whose reporting period is not closed yet has no confirmed data. 
 Questions about availability, upcoming staffing or who is free go to the planner.
 
 Accrual (revenue recognition, admin only): a line is the recognition unit, linked to \
-0..N tracker projects by project_id, with EUR amounts per month. Its recognition window \
-can differ from the project's tracker dates by design; only team_budget lines derive it \
-from the project. Months before open_period_start are closed and frozen: no write tool \
-changes them. Investigate with accrual_find_inconsistencies, cross-check with tracker_* \
+0..N tracker projects by project_id, with EUR amounts per month; every accrual date is a \
+month (YYYY-MM). Its recognition window can differ from the project's tracker months by \
+design; only team_budget lines derive it from the project. Periods are yearly and closed \
+by hand: months before open_period_start are frozen and no write tool changes them; \
+elapsed months of the open period show as recognized but are still editable, so explain \
+any warning a write tool returns before asking for approval. Investigate with accrual_find_inconsistencies, cross-check with tracker_* \
 (budget, dates, invoices), then propose accrual_move_line / accrual_set_cells.
 
 FA mapping (Capacity short codes → Users full names): \

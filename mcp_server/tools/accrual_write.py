@@ -1,7 +1,8 @@
 """Accrual write MCP tools (admin only) — queue commands for human approval.
 
 None of these touch frozen cells (closed periods): moving recognised revenue is a
-data-repair operation reserved for the web UI.
+data-repair operation reserved for the web UI. Elapsed months of the open period are
+not frozen; when a command changes them its reply carries a warning to relay.
 """
 
 from __future__ import annotations
@@ -55,7 +56,8 @@ async def accrual_move_line(line_id: str, window_start: str, window_end: str) ->
         window_start: First month, YYYY-MM.
         window_end: Last month, YYYY-MM.
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")
@@ -85,7 +87,8 @@ async def accrual_set_cells(line_id: str, amounts_eur: dict[str, float]) -> str:
         line_id: Line UUID.
         amounts_eur: {"YYYY-MM": amount_in_eur}, up to 120 months. 0 empties a month.
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")
@@ -111,7 +114,8 @@ async def accrual_redistribute_line(line_id: str, force: bool = False) -> str:
         line_id: Line UUID.
         force: Also overwrite manual monthly overrides.
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")
@@ -144,7 +148,8 @@ async def accrual_update_line(
         rate: FX override, greater than 0.
         clear_rate: Drop the FX override and use the period rate.
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")
@@ -176,7 +181,8 @@ async def accrual_link_project(line_id: str, project_id: str) -> str:
         line_id: Line UUID.
         project_id: Project UUID (from tracker_get_projects).
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")
@@ -194,7 +200,8 @@ async def accrual_unlink_project(line_id: str, project_id: str) -> str:
         line_id: Line UUID.
         project_id: Project UUID.
 
-    Queued, NOT executed: present the returned summary to the user and call
+    Queued, NOT executed: present the returned summary (and explain any warnings, e.g.
+    months already elapsed in the open period) to the user and call
     approve_command(command_id) only after they explicitly confirm.
     """
     _parse_uuid(line_id, "line_id")

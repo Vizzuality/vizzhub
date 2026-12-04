@@ -24,6 +24,7 @@ from app.modules.accrual.services.grid_service import (
     data_quality_note,
     dates_diverged,
     line_health,
+    window_month_gaps,
 )
 from app.modules.accrual.services.line_service import (
     apply_line_update,
@@ -54,4 +55,5 @@ __all__ = [
     "redistribute_for_line",
     "unlink_project",
     "upsert_derived_line",
+    "window_month_gaps",
 ]

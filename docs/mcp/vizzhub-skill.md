@@ -151,12 +151,14 @@ Revenue recognition. A **line** is the recognition unit (an Excel contract line,
 
 **Dates — do not confuse them.** A line's `recognition_window` is when its revenue is recognised. It can differ from the project's tracker start/end dates by design (an Excel line's window is the CEO's forecast). Only `team_budget` lines derive their window from the project, so only they can be `derived_window_out_of_sync`. Never report a window/tracker-date difference on an excel or manual line as an error.
 
-**Frozen months.** Months before `open_period_start` belong to closed periods: their cells are frozen (recognised revenue) and no MCP write changes them.
+**Months, not days.** Every accrual date in tool output is a month (`YYYY-MM`): cells are monthly, so a window "2026-06 → 2026-07" means June and July. Windows are compared with the project month by month.
+
+**Periods.** Accrual periods are yearly and closed by hand. Months before `open_period_start` belong to closed periods: their cells are frozen and no MCP write changes them. Elapsed months of the open period show as `recognized` in the summary but are NOT frozen: a write tool that changes them returns a `warnings` entry, which you must explain to the user before asking for approval.
 
 | Tool | Use for | Key params |
 |------|---------|------------|
 | `accrual_get_grid` | Lines with monthly EUR amounts, like the web grid | `year_from`, `year_to` (≤5 years), `search`, `issues_only`, `project_id` |
-| `accrual_get_line(line_id)` | One line: every cell (all years), `recognition_window` next to each project's `tracker_start_date`/`tracker_end_date` | `line_id` |
+| `accrual_get_line(line_id)` | One line: every cell (all years), `recognition_window` next to each project's `tracker_start_month`/`tracker_end_month` | `line_id` |
 | `accrual_find_inconsistencies` | Review list grouped by kind | `year` |
 | `accrual_get_summary(year)` | Dashboard KPIs and recognised vs forecast by month | `year` |
 

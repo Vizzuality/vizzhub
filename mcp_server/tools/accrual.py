@@ -39,7 +39,11 @@ async def accrual_get_grid(
     projects (id, code, name, status), recognition_window, value_eur, value_orig,
     currency, effective_rate, health (Σ all cells vs value_eur: ok | warning >5% |
     critical >20% | no_data), months_eur ({"YYYY-MM": amount}) and frozen_months.
-    Also monthly_totals_eur and open_period_start (months before it are closed/frozen).
+    Also monthly_totals_eur and open_period_start. All dates are months (YYYY-MM).
+
+    Accrual periods are yearly and closed by hand: months before open_period_start are
+    frozen. Elapsed months of the open period count as recognized in the dashboard but
+    are NOT frozen, so write tools can still change them.
 
     The recognition window can differ from the tracker project's dates by design; for
     project data (budget, dates, invoices) use the tracker_* tools with the project ids.
@@ -64,7 +68,7 @@ async def accrual_get_line(line_id: str) -> str:
     """One accrual line in full: every monthly cell across all years. Admin only.
 
     Returns the line's value, currency, rate override, recognition_window, linked
-    projects with their tracker_start_date / tracker_end_date (shown side by side; they
+    projects with their tracker_start_month / tracker_end_month (shown side by side; they
     do not have to match the window), sum_cells_eur, health, and cells with month,
     amount_eur, is_frozen (closed period, immutable), is_manual_override, source and
     outside_window (a cell outside the window is still counted in totals).
@@ -88,7 +92,8 @@ async def accrual_find_inconsistencies(year: int | None = None) -> str:
     - scheduling_gap: Σ cells differs from value_eur by more than 5%. On excel lines
       this is often a forecast not fully scheduled yet rather than an error.
     - derived_window_out_of_sync: a team_budget line (derived from one project) whose
-      window no longer matches that project's tracker dates.
+      window no longer covers the same months as the project (compared by month; the
+      detail says how many months each edge is off).
     - unlinked_line: no project linked.
     - undated_line: no recognition window (invisible in the grid).
     - cells_outside_window: cells outside the window, still counted in every total.
@@ -111,6 +116,8 @@ async def accrual_get_summary(year: int) -> str:
     Returns kpis (recognized_ytd_eur, full_year_eur, recognized_quarter_eur,
     contracted_total_eur, backlog_eur, plan_recognized_pct, yoy_pct...), months (amount
     and status recognized | forecast, plus the prior-year amount) and open_period_start.
+    "recognized" means elapsed (or in a closed period), not frozen: only months before
+    open_period_start are frozen.
 
     Args:
         year: Calendar year.

@@ -120,16 +120,37 @@ def serialize_line_project(project: ProjectDB, pm_name: str | None) -> dict:
     }
 
 
+def _month_index(d: date) -> int:
+    return d.year * 12 + d.month - 1
+
+
+def window_month_gaps(line: AccrualLineDB, project: ProjectDB) -> tuple[int, int] | None:
+    """(start, end) offsets in whole months of the line's window vs the project's dates;
+    positive = the line starts/ends later. Cells are monthly, so days never matter.
+    None when either side is undated."""
+    dates = (line.window_start, line.window_end, project.start_date, project.end_date)
+    if any(d is None for d in dates):
+        return None
+    return (
+        _month_index(line.window_start) - _month_index(project.start_date),
+        _month_index(line.window_end) - _month_index(project.end_date),
+    )
+
+
 def dates_diverged(line: AccrualLineDB, projects: list[tuple[ProjectDB, str | None]]) -> bool:
-    """True when a single-project DERIVED (team_budget) line's window no longer
-    matches the project's contract dates (R6). Only team_budget lines derive from
-    project dates; Excel lines set their window from the Excel month span (so a
+    """True when a single-project DERIVED (team_budget) line's window no longer covers
+    the same months as the project's contract dates (R6). Only team_budget lines derive
+    from project dates; Excel lines set their window from the Excel month span (so a
     difference there is by design, not a divergence) and unlinked / multi-project
-    lines have no single contract to compare against."""
+    lines have no single contract to compare against. Compared by month: cells are
+    monthly, so 2030-09-01 vs 2030-09-30 is the same window."""
     if line.source != LineSource.TEAM_BUDGET.value or len(projects) != 1:
         return False
     project = projects[0][0]
-    return line.window_start != project.start_date or line.window_end != project.end_date
+    gaps = window_month_gaps(line, project)
+    if gaps is None:
+        return line.window_start != project.start_date or line.window_end != project.end_date
+    return gaps != (0, 0)
 
 
 async def _period_rates_for_lines(

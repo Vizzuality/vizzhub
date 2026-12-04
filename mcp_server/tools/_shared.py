@@ -11,7 +11,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from mcp_server.data.base import McpUserContext, get_mcp_user, get_write_session
 from mcp_server.services.command_service import CommandService
-from mcp_server.services.summary import generate_summary
+from mcp_server.services.summary import WARNING_PREFIX, generate_summary
 
 logger = structlog.get_logger()
 
@@ -52,14 +52,20 @@ async def enqueue_command(module: str, action: str, target: str | None, payload:
             user_id=str(user_id),
             user_email=user.email,
         )
-        return to_json({
-            "status": "queued",
-            "command_id": str(cmd.id),
-            "summary": cmd.summary,
-            "message": (
-                "STOP. Command is queued but NOT executed. Present the "
-                "summary above to the human user and wait for explicit "
-                "confirmation (e.g. 'approve', 'ok', 'sí') before calling "
-                f"approve_command('{cmd.id}'). Do NOT auto-approve."
-            ),
-        })
+        warnings = [
+            line.removeprefix(WARNING_PREFIX)
+            for line in cmd.summary.splitlines()
+            if line.startswith(WARNING_PREFIX)
+        ]
+        message = (
+            "STOP. Command is queued but NOT executed. Present the "
+            "summary above to the human user and wait for explicit "
+            "confirmation (e.g. 'approve', 'ok', 'sí') before calling "
+            f"approve_command('{cmd.id}'). Do NOT auto-approve."
+        )
+        response: dict = {"status": "queued", "command_id": str(cmd.id), "summary": cmd.summary}
+        if warnings:
+            response["warnings"] = warnings
+            message += " Explain every warning to the user before asking for confirmation."
+        response["message"] = message
+        return to_json(response)
