@@ -601,6 +601,19 @@ Access tokens expire in 2 hours. Refresh tokens expire in 30 days and are rotate
 
 Tools read the caller with `get_mcp_user()`, which resolves the identity from the SDK request context of the HTTP request that carried the current message (`AccessToken.claims`). It must not come from a ContextVar set in auth middleware: Streamable HTTP runs handlers in the session task, which inherits the contextvars of the request that *created* the session, so a refreshed token's permissions would never apply. The verifier also sets `subject`, so the SDK binds each session to the user that opened it (another user's token on that session gets 404). See `mcp_server/tests/test_session_identity.py`.
 
+### Service identities (machine callers)
+
+A machine caller such as the Cerebro agent platform does not go through OAuth (the SDK's `/token` has no `client_credentials` grant). It holds a service credential (`vzh_svc_…`, managed with `backend/scripts/service_credentials.py`) with the `mcp:read` scope and calls `POST /api/internal/mcp-token` with it as a Bearer token. The endpoint mints a 15-minute MCP JWT (`sub: service:<name>`, claim `service: true`, `scopes: ["read"]`) signed with `JWT_SECRET_KEY`, and the caller uses it on `/mcp` like any other access token. It answers `503 mcp_unavailable` when MCP is disabled or no signing secret is set. `/api/internal/*` is reachable only from the caller's egress IP (ALB rule).
+
+What a service identity can do (`mcp_server/auth/service_access.py`):
+
+- **Read-only allowlist**: only tools whose name starts with `sbom_`, `scorecard_`, `devstack_`, `portfolio_`, `iso_` or `playbook_` and that are annotated `readOnlyHint=True`. Everything else (users, tracker, capacity, events, every write tool, the command queue) is hidden from `list_tools` and refused by `call_tool`; `enqueue_command` also refuses services, so there is no write path, not even a queued one.
+- **Denylist** inside allowlisted modules: `iso_get_registry_rows` (registries hold employee names and emails).
+- **No money**: `scorecard_get_project_scorecard` omits the `evm` block (budget and cost amounts) for services.
+- A request with no caller identity at all fails closed: no tools listed, every call refused.
+
+Revoking the service credential stops new MCP tokens at once, but a token already minted is a stateless JWT and **stays valid until it expires, up to 15 minutes after the revocation**. Rotating `JWT_SECRET_KEY` is the only way to cut it sooner (it also logs out every user).
+
 ### OAuth state storage
 
 OAuth state (codes, refresh tokens, client registrations) is stored in PostgreSQL:
