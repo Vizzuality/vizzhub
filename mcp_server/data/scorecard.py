@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -165,8 +164,13 @@ async def get_project_scorecard(
     project_id: UUID,
     year: int | None = None,
     month: int | None = None,
+    include_financials: bool = True,
 ) -> dict | None:
-    """Full scorecard for a project: metrics, indicators, dimensions, DORA."""
+    """Full scorecard for a project: metrics, indicators, dimensions, DORA.
+
+    ``include_financials=False`` drops the EVM block (absolute budget and cost amounts);
+    service identities must never receive money figures.
+    """
     config = await _ensure_scoring_config(session)
 
     project = await session.get(ProjectDB, project_id)
@@ -242,7 +246,7 @@ async def get_project_scorecard(
             "metrics": dora_detail,
         }
 
-    if metrics.evm_data:
+    if metrics.evm_data and include_financials:
         evm = metrics.evm_data
         scorecard["evm"] = {
             "budget_total": evm.budget_total,

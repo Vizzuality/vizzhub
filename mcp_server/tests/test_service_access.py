@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncGenerator
+from datetime import date
 
 import pytest
 import pytest_asyncio
@@ -11,6 +13,8 @@ from mcp.types import Tool, ToolAnnotations
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.models.project import ProjectDB
+from app.modules.scorecard.models.metrics.db import MetricsDB
 from mcp_server.auth.service_access import (
     SERVICE_MCP_PERMISSIONS,
     VizzHubMCP,
@@ -53,6 +57,7 @@ BLOCKED = {
     "playbook_create_article",
     "portfolio_create_program",
     "capacity_plan_set_allocation",
+    "iso_get_registry_rows",
 }
 
 
@@ -87,6 +92,7 @@ def _tool(name: str, read_only: bool | None) -> Tool:
         ("sbom_search", None, False),
         ("users_get_team", True, False),
         ("get_pending_commands", True, False),
+        ("iso_get_registry_rows", True, False),
     ],
 )
 def test_service_may_call(name: str, read_only: bool | None, allowed: bool) -> None:
@@ -124,8 +130,71 @@ async def test_human_user_sees_everything_unchanged(user_ctx) -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_user_context_is_treated_as_non_service() -> None:
-    assert len(await mcp.list_tools()) == len(mcp._tool_manager.list_tools())
+async def test_no_user_context_fails_closed(caplog) -> None:
+    assert await mcp.list_tools() == []
+    with pytest.raises(ToolError, match="identity not set"):
+        await mcp.call_tool("sbom_search", {"package": "openssl"})
+    assert "mcp_identity_missing" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_service_registry_rows_hidden_and_refused(service_ctx) -> None:
+    assert "iso_get_registry_rows" not in {t.name for t in await mcp.list_tools()}
+    with pytest.raises(ToolError, match="not available to service identities"):
+        await mcp.call_tool("iso_get_registry_rows", {"slug": "x"})
+
+
+@pytest.mark.asyncio
+async def test_service_allowlisted_read_tool_succeeds(
+    service_ctx, db_session: AsyncSession
+) -> None:
+    async with override_session(db_session):
+        result = await mcp.call_tool("sbom_search", {"package": "openssl"})
+    body = json.loads(result[0][0].text)
+    assert body["items"] == [] and body["total"] == 0
+
+
+async def _seed_scorecard_with_evm(db: AsyncSession) -> str:
+    project = ProjectDB(name="Evm Project", code="EVM", status="live", has_scorecard=True)
+    db.add(project)
+    await db.flush()
+    db.add(
+        MetricsDB(
+            project_id=project.id,
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31),
+            period_year=2026,
+            period_month=1,
+            snapshot_type="cumulative",
+            budget_total=50000.0,
+            cost_to_date=15000.0,
+            percent_completed=0.30,
+            percent_planned=0.17,
+        )
+    )
+    await db.commit()
+    return str(project.id)
+
+
+@pytest.mark.asyncio
+async def test_service_scorecard_has_no_money(service_ctx, db_session: AsyncSession) -> None:
+    project_id = await _seed_scorecard_with_evm(db_session)
+    async with override_session(db_session):
+        result = await mcp.call_tool("scorecard_get_project_scorecard", {"project_id": project_id})
+    text = result[0][0].text
+    body = json.loads(text)
+    assert body["period"] == "2026-01"
+    assert "evm" not in body
+    assert "budget_total" not in text and "cost_to_date" not in text
+    assert "50000" not in text and "15000" not in text
+
+
+@pytest.mark.asyncio
+async def test_human_scorecard_keeps_evm(user_ctx, db_session: AsyncSession) -> None:
+    project_id = await _seed_scorecard_with_evm(db_session)
+    async with override_session(db_session):
+        result = await mcp.call_tool("scorecard_get_project_scorecard", {"project_id": project_id})
+    assert json.loads(result[0][0].text)["evm"]["budget_total"] == 50000.0
 
 
 @pytest.mark.asyncio

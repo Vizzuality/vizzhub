@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from app.core.permissions import Action
 from mcp_server.auth.permissions import mcp_requires
 from mcp_server.data import scorecard as scorecard_data
-from mcp_server.data.base import get_read_session
+from mcp_server.data.base import get_mcp_user, get_read_session
 from mcp_server.tools._annotations import READ_ONLY
 
 
@@ -47,7 +47,8 @@ async def scorecard_get_project_scorecard(
 
     Returns JSON with the overall score, 8 dimension scores (0-100),
     normalized indicators (0-1), DORA metrics classification, EVM data
-    (budget, cost, completion), and milestones. Defaults to latest
+    (budget, cost, completion; omitted for service identities), and
+    milestones. Defaults to latest
     period; specify year and month for historical data.
 
     Args:
@@ -62,7 +63,11 @@ async def scorecard_get_project_scorecard(
 
     async with get_read_session() as session:
         result = await scorecard_data.get_project_scorecard(
-            session, pid, year=year, month=month,
+            session,
+            pid,
+            year=year,
+            month=month,
+            include_financials=not get_mcp_user().is_service,
         )
 
     if result is None:

@@ -8,9 +8,20 @@ explicit exceptions (Jira open-world read, command-queue gate).
 
 from __future__ import annotations
 
-import pytest
+from collections.abc import AsyncGenerator
 
+import pytest
+import pytest_asyncio
+
+from mcp_server.data.base import FULL_ACCESS, override_mcp_user
 from mcp_server.server import mcp
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _full_access() -> AsyncGenerator[None, None]:
+    """list_tools fails closed without a caller identity."""
+    async with override_mcp_user(FULL_ACCESS):
+        yield
 
 # name -> expected annotation fields (only the ones that matter for the category)
 EXPECTED: dict[str, dict[str, bool]] = {
