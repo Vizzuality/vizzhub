@@ -268,6 +268,52 @@ resource "aws_lb_listener_rule" "mcp" {
   }
 }
 
+# Listener Rules - /api/internal/* is a service-credential API for Cerebro only.
+# The ALB is internet-facing, so the path is forwarded solely from Cerebro's
+# egress IP; everyone else gets a 404 so the path is not discoverable.
+resource "aws_lb_listener_rule" "internal_from_cerebro" {
+  count        = var.cerebro_egress_cidr == "" ? 0 : 1
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 51
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.backend.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/internal/*"]
+    }
+  }
+
+  condition {
+    source_ip {
+      values = [var.cerebro_egress_cidr]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "internal_block" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 52
+
+  action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = ""
+      status_code  = "404"
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/internal/*"]
+    }
+  }
+}
+
 # Listener Rule - /health → backend
 resource "aws_lb_listener_rule" "health" {
   listener_arn = aws_lb_listener.https.arn

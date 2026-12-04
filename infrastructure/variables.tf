@@ -108,6 +108,18 @@ variable "github_repo" {
   type        = string
 }
 
+# Cerebro
+variable "cerebro_egress_cidr" {
+  description = "Cerebro's Elastic IP in CIDR form (e.g. x.x.x.x/32). Empty keeps /api/internal/* closed to everyone."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cerebro_egress_cidr == "" || can(cidrhost(var.cerebro_egress_cidr, 0))
+    error_message = "cerebro_egress_cidr must be empty or a valid IPv4 CIDR such as 203.0.113.10/32."
+  }
+}
+
 # Monitoring
 variable "alarm_email" {
   description = "Email address for CloudWatch alarms (optional)"
