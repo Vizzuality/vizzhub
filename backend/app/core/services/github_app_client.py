@@ -5,7 +5,6 @@ exception classes, never the key, the app JWT or a minted token.
 """
 
 import base64
-import binascii
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -129,7 +128,8 @@ def _decode_private_key(key_b64: str) -> str | None:
         if not isinstance(key, rsa.RSAPrivateKey):
             logger.error("github_app_misconfigured", error="NotRsaKey")
             return None
-    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, UnsupportedAlgorithm) as exc:
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+        # ValueError covers binascii.Error and UnicodeDecodeError.
         # Exception class only: the message of a key-parsing error may quote key material.
         logger.error("github_app_misconfigured", error=type(exc).__name__)
         return None

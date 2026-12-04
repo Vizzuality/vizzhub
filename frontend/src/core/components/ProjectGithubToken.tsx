@@ -36,6 +36,11 @@ interface StatusView {
   text: string;
 }
 
+function formText(data: FormData, field: string): string {
+  const value = data.get(field);
+  return typeof value === 'string' ? value : '';
+}
+
 function daysUntil(isoDate: string): number {
   const today = new Date().toISOString().slice(0, 10);
   return Math.round((Date.parse(isoDate) - Date.parse(today)) / MS_PER_DAY);
@@ -81,8 +86,8 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
     e.stopPropagation();
     const form = e.currentTarget;
     const data = new FormData(form);
-    const token = String(data.get('token') ?? '').trim();
-    const expiresAt = String(data.get('expires_at') ?? '');
+    const token = formText(data, 'token').trim();
+    const expiresAt = formText(data, 'expires_at');
     setError(null);
     setToken.mutate(
       { token, expires_at: expiresAt || null },

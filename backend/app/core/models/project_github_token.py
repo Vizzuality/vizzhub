@@ -9,6 +9,8 @@ from sqlalchemy.sql import func
 
 from app.database import Base
 
+_SET_NULL = "SET NULL"
+
 
 class ProjectGithubTokenDB(Base):
     """GitHub write token of a project, Fernet-encrypted; the plaintext is never returned."""
@@ -22,10 +24,10 @@ class ProjectGithubTokenDB(Base):
     last4: Mapped[str] = mapped_column(String(4), nullable=False)
     expires_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete=_SET_NULL), nullable=True
     )
     updated_by: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete=_SET_NULL), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -46,7 +48,7 @@ class GithubTokenAccessLogDB(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     # SET NULL, not CASCADE: the audit trail must outlive the project it refers to.
     project_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+        PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete=_SET_NULL), nullable=True
     )
     caller: Mapped[str] = mapped_column(String(64), nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)

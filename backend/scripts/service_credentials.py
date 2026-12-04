@@ -12,8 +12,10 @@ The secret is printed only by create and rotate, and cannot be recovered later.
 import argparse
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.service_credential import ServiceCredentialDB
 from app.core.services import service_credential_service as svc
@@ -34,48 +36,63 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
+async def _create(db: AsyncSession, args: argparse.Namespace) -> int:
+    try:
+        record, secret = await svc.create_credential(db, args.name, args.scopes)
+    except ValueError as exc:
+        return _fail(str(exc))
+    await db.commit()
+    print(f"Created '{record.name}' with scopes: {', '.join(record.scopes) or '(none)'}")
+    print(secret)
+    print(SHOWN_ONCE)
+    return 0
+
+
+async def _list(db: AsyncSession, _args: argparse.Namespace) -> int:
+    stmt = select(ServiceCredentialDB).order_by(ServiceCredentialDB.name)
+    for row in (await db.execute(stmt)).scalars().all():
+        state = "revoked" if row.revoked_at else "active"
+        last_used = row.last_used_at.isoformat() if row.last_used_at else "never"
+        print(f"{row.name}\t{state}\t{row.prefix}\t{','.join(row.scopes)}\tlast_used={last_used}")
+    return 0
+
+
+async def _revoke(db: AsyncSession, args: argparse.Namespace) -> int:
+    if not await svc.revoke(db, args.name):
+        return _fail(f"no active credential named '{args.name}'")
+    await db.commit()
+    print(f"Revoked '{args.name}'")
+    return 0
+
+
+async def _rotate(db: AsyncSession, args: argparse.Namespace) -> int:
+    try:
+        secret = await svc.rotate(db, args.name)
+    except ValueError as exc:
+        return _fail(str(exc))
+    await db.commit()
+    print(f"Rotated '{args.name}'")
+    print(secret)
+    print(SHOWN_ONCE)
+    return 0
+
+
+COMMANDS: dict[str, Callable[[AsyncSession, argparse.Namespace], Awaitable[int]]] = {
+    "create": _create,
+    "list": _list,
+    "revoke": _revoke,
+    "rotate": _rotate,
+}
+
+
 async def _run(args: argparse.Namespace) -> int:
     async with async_session_maker() as db:
-        if args.command == "create":
-            try:
-                record, secret = await svc.create_credential(db, args.name, args.scopes)
-            except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 1
-            await db.commit()
-            print(f"Created '{record.name}' with scopes: {', '.join(record.scopes) or '(none)'}")
-            print(secret)
-            print(SHOWN_ONCE)
-        elif args.command == "list":
-            rows = (
-                (await db.execute(select(ServiceCredentialDB).order_by(ServiceCredentialDB.name)))
-                .scalars()
-                .all()
-            )
-            for row in rows:
-                state = "revoked" if row.revoked_at else "active"
-                last_used = row.last_used_at.isoformat() if row.last_used_at else "never"
-                print(
-                    f"{row.name}\t{state}\t{row.prefix}\t{','.join(row.scopes)}\t"
-                    f"last_used={last_used}"
-                )
-        elif args.command == "revoke":
-            if not await svc.revoke(db, args.name):
-                print(f"error: no active credential named '{args.name}'", file=sys.stderr)
-                return 1
-            await db.commit()
-            print(f"Revoked '{args.name}'")
-        elif args.command == "rotate":
-            try:
-                secret = await svc.rotate(db, args.name)
-            except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 1
-            await db.commit()
-            print(f"Rotated '{args.name}'")
-            print(secret)
-            print(SHOWN_ONCE)
-    return 0
+        return await COMMANDS[args.command](db, args)
 
 
 async def main() -> int:
