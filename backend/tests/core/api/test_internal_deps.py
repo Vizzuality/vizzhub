@@ -82,6 +82,25 @@ async def test_auth_failure_log_has_no_secret(client, probe_route, caplog):
     assert secret not in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_auth_failure_logs_no_part_of_a_foreign_bearer(client, probe_route, caplog):
+    github_token = "ghp_test" + "q" * 32
+    with caplog.at_level(logging.DEBUG):
+        response = await client.get(probe_route, headers=_bearer(github_token))
+    assert response.status_code == 401
+    assert "service_auth_failed" in caplog.text
+    assert "ghp_" not in caplog.text
+    assert "qqqq" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_auth_failure_logs_prefix_of_our_credential(client, probe_route, caplog):
+    secret = "vzh_svc_test" + "x" * 40
+    with caplog.at_level(logging.DEBUG):
+        await client.get(probe_route, headers=_bearer(secret))
+    assert "vzh_svc_testxxxx" in caplog.text
+
+
 def _request(headers: dict[str, str], state_caller: ServiceCaller | None) -> Request:
     scope = {
         "type": "http",

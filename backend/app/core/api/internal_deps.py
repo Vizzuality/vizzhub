@@ -8,6 +8,7 @@ from slowapi.util import get_remote_address
 
 from app.core.api.deps import DBSession
 from app.core.services.service_credential_service import (
+    CREDENTIAL_PREFIX,
     PREFIX_LENGTH,
     authenticate,
 )
@@ -43,10 +44,13 @@ def require_service_scope(scope: str) -> Callable[..., Awaitable[ServiceCaller]]
         token = _bearer_token(request)
         record = await authenticate(db, token) if token else None
         if record is None:
+            # Only our own credentials have a non-secret lookup prefix; any other bearer
+            # (e.g. a GitHub token sent by mistake) is secret from its first character.
+            is_ours = token is not None and token.startswith(CREDENTIAL_PREFIX)
             logger.warning(
                 "service_auth_failed",
                 reason="invalid_credential",
-                prefix=token[:PREFIX_LENGTH] if token else None,
+                prefix=token[:PREFIX_LENGTH] if is_ours else None,
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
