@@ -128,4 +128,46 @@ describe('ProjectGithubToken', () => {
     renderBlock();
     expect(await screen.findByText(/Expired/)).toBeInTheDocument();
   });
+
+  it('shows an amber state when the token expires within 14 days', async () => {
+    server.use(
+      http.get(URL_PATH, () =>
+        HttpResponse.json({
+          ...NOT_CONFIGURED,
+          configured: true,
+          last4: 'abcd',
+          expires_at: isoDay(5),
+        }),
+      ),
+    );
+    renderBlock();
+    const text = await screen.findByText(/expires/);
+    expect(text.previousElementSibling).toHaveClass('bg-amber-500');
+  });
+
+  it('clears the token input after the dialog is closed', async () => {
+    server.use(http.get(URL_PATH, () => HttpResponse.json(NOT_CONFIGURED)));
+    const user = userEvent.setup();
+    renderBlock();
+    await user.click(await screen.findByRole('button', { name: 'Set token' }));
+    await user.type(screen.getByLabelText('Token'), 'ghp_testtokenabcdefabcd');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Set token' }));
+    expect(screen.getByLabelText('Token')).toHaveValue('');
+  });
+
+  it('shows an error when removing fails and keeps the dialog open', async () => {
+    server.use(
+      http.get(URL_PATH, () =>
+        HttpResponse.json({ ...NOT_CONFIGURED, configured: true, last4: 'wxyz' }),
+      ),
+      http.delete(URL_PATH, () => HttpResponse.json({ detail: 'boom' }, { status: 500 })),
+    );
+    const user = userEvent.setup();
+    renderBlock();
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove token' }));
+    expect(await screen.findByText('Could not remove the token. Try again.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove token' })).toBeInTheDocument();
+  });
 });

@@ -63,6 +63,7 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   if (!canManage) return null;
 
@@ -76,6 +77,8 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
 
   const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement>): void => {
     e.preventDefault();
+    // The block renders inside the project form; React events bubble through portals.
+    e.stopPropagation();
     const form = e.currentTarget;
     const data = new FormData(form);
     const token = String(data.get('token') ?? '').trim();
@@ -92,7 +95,11 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
 
   const handleRemove = (e: React.MouseEvent): void => {
     e.preventDefault();
-    removeToken.mutate(undefined, { onSettled: () => setConfirmOpen(false) });
+    setRemoveError(null);
+    removeToken.mutate(undefined, {
+      onSuccess: () => setConfirmOpen(false),
+      onError: () => setRemoveError('Could not remove the token. Try again.'),
+    });
   };
 
   return (
@@ -113,7 +120,10 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
             {configured ? 'Replace' : 'Set token'}
           </Button>
           {configured && (
-            <Button type="button" variant="outline" size="sm" onClick={() => setConfirmOpen(true)}>
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+                setRemoveError(null);
+                setConfirmOpen(true);
+              }}>
               Remove
             </Button>
           )}
@@ -169,9 +179,10 @@ export function ProjectGithubToken({ projectId }: Readonly<Props>): JSX.Element 
               Cerebro will no longer be able to push to this project&apos;s repository.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {removeError && <p className="text-sm text-destructive">{removeError}</p>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRemove} disabled={removeToken.isPending}>
+            <AlertDialogCancel type="button">Cancel</AlertDialogCancel>
+            <AlertDialogAction type="button" onClick={handleRemove} disabled={removeToken.isPending}>
               Remove token
             </AlertDialogAction>
           </AlertDialogFooter>
