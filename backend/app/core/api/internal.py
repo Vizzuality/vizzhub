@@ -16,9 +16,8 @@ from app.config import get_settings
 from app.core.api.deps import DBSession, limiter
 from app.core.api.internal_deps import ServiceCaller, require_service_scope, service_rate_key
 from app.core.models.project import ProjectDB, ProjectStatus
-from app.core.models.project_github_token import GithubTokenAccessLogDB
+from app.core.models.project_github_token import GithubTokenAccessLogDB, ProjectGithubTokenDB
 from app.core.models.user import UserDB
-from app.core.services import project_github_token_service as token_service
 from app.core.services.github_app_client import (
     GITHUB_TIMEOUT_SECONDS,
     GithubAppClient,
@@ -132,6 +131,37 @@ def _summary(project: ProjectDB) -> InternalProjectSummary:
     )
 
 
+async def _details(db: AsyncSession, projects: list[ProjectDB]) -> list[InternalProjectDetail]:
+    manager_ids = {p.project_manager_id for p in projects if p.project_manager_id is not None}
+    manager_rows = await db.execute(
+        select(UserDB.id, user_display_name_expr(UserDB), UserDB.slack_user_id).where(
+            UserDB.id.in_(manager_ids)
+        )
+    )
+    managers = {
+        user_id: InternalProjectManager(name=name, slack_user_id=slack_user_id)
+        for user_id, name, slack_user_id in manager_rows.tuples()
+    }
+    token_rows = await db.execute(
+        select(ProjectGithubTokenDB.project_id, ProjectGithubTokenDB.expires_at).where(
+            ProjectGithubTokenDB.project_id.in_([p.id for p in projects])
+        )
+    )
+    tokens = dict(token_rows.tuples().all())
+    return [
+        InternalProjectDetail(
+            **_summary(p).model_dump(),
+            jira_project_key=p.jira_project_key,
+            slack_channel_id=p.slack_channel_id,
+            project_manager=managers.get(p.project_manager_id),
+            github_token=InternalGithubTokenStatus(
+                configured=p.id in tokens, expires_at=tokens.get(p.id)
+            ),
+        )
+        for p in projects
+    ]
+
+
 async def _project_or_404(db: AsyncSession, project_id: UUID) -> ProjectDB:
     project = await db.get(ProjectDB, project_id)
     if project is None:
@@ -161,10 +191,13 @@ def _client_ip(request: Request) -> str | None:
 @router.get("/projects", responses=AUTH_RESPONSES)
 @limiter.limit(DEFAULT_LIMIT, key_func=service_rate_key)
 async def list_projects(
-    request: Request, db: DBSession, caller: ProjectsReader
-) -> list[InternalProjectSummary]:
+    request: Request,
+    db: DBSession,
+    caller: ProjectsReader,
+    slack_channel_id: Annotated[str | None, Query(min_length=1, max_length=50)] = None,
+) -> list[InternalProjectDetail]:
     _log_call(caller, "list_projects")
-    result = await db.execute(
+    query = (
         select(ProjectDB)
         .where(
             ProjectDB.status == ProjectStatus.LIVE.value,
@@ -173,7 +206,9 @@ async def list_projects(
         )
         .order_by(ProjectDB.name)
     )
-    return [_summary(p) for p in result.scalars()]
+    if slack_channel_id is not None:
+        query = query.where(ProjectDB.slack_channel_id == slack_channel_id)
+    return await _details(db, list((await db.execute(query)).scalars()))
 
 
 @router.get(
@@ -186,28 +221,7 @@ async def get_project(
 ) -> InternalProjectDetail:
     _log_call(caller, "get_project", project_id)
     project = await _project_or_404(db, project_id)
-    manager = None
-    if project.project_manager_id is not None:
-        row = (
-            await db.execute(
-                select(user_display_name_expr(UserDB), UserDB.slack_user_id).where(
-                    UserDB.id == project.project_manager_id
-                )
-            )
-        ).first()
-        if row is not None:
-            manager = InternalProjectManager(name=row[0], slack_user_id=row[1])
-    token_status = await token_service.get_status(db, project_id)
-    return InternalProjectDetail(
-        **_summary(project).model_dump(),
-        jira_project_key=project.jira_project_key,
-        slack_channel_id=project.slack_channel_id,
-        project_manager=manager,
-        github_token=InternalGithubTokenStatus(
-            configured=token_status is not None,
-            expires_at=token_status.expires_at if token_status else None,
-        ),
-    )
+    return (await _details(db, [project]))[0]
 
 
 @router.get(
