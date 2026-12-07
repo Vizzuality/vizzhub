@@ -1269,7 +1269,7 @@ Authorization: Bearer <service credential>
 | `internal:projects:read` | `GET /projects`, `GET /projects/{id}`, `GET /projects/{id}/sbom` |
 | `internal:github_token:read` | `GET /projects/{id}/github-token?reason=...` |
 
-- `GET /api/internal/projects`: live projects with a GitHub repo, ordered by name (`id`, `name`, `code`, `status`, `github_repo`).
+- `GET /api/internal/projects?slack_channel_id=`: live projects with a GitHub repo, ordered by name. Each item has the shape of `GET /api/internal/projects/{id}`. The optional `slack_channel_id` (1-50 characters) keeps only the projects of that Slack channel. A value out of bounds returns `400`. With no match, the answer is an empty list.
 - `GET /api/internal/projects/{id}`: summary plus `jira_project_key`, `slack_channel_id`, `project_manager` (`name`, `slack_user_id`) and `github_token` (`configured`, `expires_at`). No budgets, costs, rates or emails. `github_token.configured` reflects only the per-project token; the Cerebro GitHub App path is resolved at request time by the token endpoint.
 - `GET /api/internal/projects/{id}/sbom?component=&page=1&page_size=100`: current SBOM documents with one page of components (`page_size` 1-500) and platform services. Same data as the MCP `sbom_get_project` tool, without the `url`.
 - `GET /api/internal/projects/{id}/github-token?reason=...`: returns `{token, expires_at, source}` with `Cache-Control: no-store`. `reason` (1-500 characters) is mandatory and recorded, together with the caller, client IP and token source, in the access log. Rate limit 30/minute; the other routes 60/minute.

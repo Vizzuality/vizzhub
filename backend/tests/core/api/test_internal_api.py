@@ -3,6 +3,8 @@
 import base64
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,7 +13,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -122,6 +124,10 @@ async def test_list_only_live_with_repo(service_client, db_session) -> None:
         "code": "BET",
         "status": "live",
         "github_repo": "acme/beta",
+        "jira_project_key": None,
+        "slack_channel_id": None,
+        "project_manager": None,
+        "github_token": {"configured": False, "expires_at": None},
     }
 
 
@@ -130,6 +136,191 @@ async def test_list_excludes_empty_repo(service_client, db_session) -> None:
     await _project(db_session, "Real", status=ProjectStatus.LIVE, github_repo="acme/real")
     body = (await service_client.get("/api/internal/projects")).json()
     assert [p["name"] for p in body] == ["Real"]
+
+
+LIST_PATH = "/api/internal/projects"
+DETAIL_FIELDS = {
+    "id",
+    "name",
+    "code",
+    "status",
+    "github_repo",
+    "jira_project_key",
+    "slack_channel_id",
+    "project_manager",
+    "github_token",
+}
+
+
+async def test_list_returns_the_detail_of_each_project(service_client, db_session, project) -> None:
+    await _with_token(db_session, project, date(2030, 1, 2))
+    solo = await _project(db_session, "Solo", status=ProjectStatus.LIVE, github_repo="acme/solo")
+    response = await service_client.get(LIST_PATH)
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "id": str(project.id),
+            "name": "Alpha",
+            "code": "ALP",
+            "status": "live",
+            "github_repo": "acme/alpha",
+            "jira_project_key": "ALP",
+            "slack_channel_id": "C999",
+            "project_manager": {"name": "Pat Manager", "slack_user_id": "U123"},
+            "github_token": {"configured": True, "expires_at": "2030-01-02"},
+        },
+        {
+            "id": str(solo.id),
+            "name": "Solo",
+            "code": "SOL",
+            "status": "live",
+            "github_repo": "acme/solo",
+            "jira_project_key": None,
+            "slack_channel_id": None,
+            "project_manager": None,
+            "github_token": {"configured": False, "expires_at": None},
+        },
+    ]
+
+
+async def test_list_item_matches_the_project_detail(service_client, db_session, project) -> None:
+    await _with_token(db_session, project, None)
+    (item,) = (await service_client.get(LIST_PATH)).json()
+    detail = (await service_client.get(f"{LIST_PATH}/{project.id}")).json()
+    assert item == detail
+
+
+async def test_list_never_holds_a_token_value_or_an_email(
+    service_client, db_session, project
+) -> None:
+    await _with_token(db_session, project, None)
+    response = await service_client.get(LIST_PATH)
+    (item,) = response.json()
+    assert set(item) == DETAIL_FIELDS
+    assert set(item["project_manager"]) == {"name", "slack_user_id"}
+    assert set(item["github_token"]) == {"configured", "expires_at"}
+    assert TOKEN not in response.text
+    assert "pm@test.com" not in response.text
+
+
+async def test_list_by_slack_channel_returns_only_the_project_of_that_channel(
+    service_client, db_session, project
+) -> None:
+    await _project(
+        db_session, "Other", status=ProjectStatus.LIVE, github_repo="acme/o", slack_channel_id="C1"
+    )
+    await _project(db_session, "Quiet", status=ProjectStatus.LIVE, github_repo="acme/q")
+    response = await service_client.get(LIST_PATH, params={"slack_channel_id": "C999"})
+    assert response.status_code == 200
+    (item,) = response.json()
+    assert item["id"] == str(project.id)
+    assert item["slack_channel_id"] == "C999"
+    assert item["project_manager"] == {"name": "Pat Manager", "slack_user_id": "U123"}
+
+
+async def test_list_by_slack_channel_returns_every_project_of_a_shared_channel(
+    service_client, db_session
+) -> None:
+    for name in ("Zulu", "Bravo"):
+        await _project(
+            db_session,
+            name,
+            status=ProjectStatus.LIVE,
+            github_repo=f"acme/{name.lower()}",
+            slack_channel_id="C555",
+        )
+    await _project(
+        db_session,
+        "Elsewhere",
+        status=ProjectStatus.LIVE,
+        github_repo="acme/e",
+        slack_channel_id="C6",
+    )
+    body = (await service_client.get(LIST_PATH, params={"slack_channel_id": "C555"})).json()
+    assert [(p["name"], p["slack_channel_id"]) for p in body] == [
+        ("Bravo", "C555"),
+        ("Zulu", "C555"),
+    ]
+
+
+async def test_list_by_unknown_slack_channel_is_empty(service_client, project) -> None:
+    response = await service_client.get(LIST_PATH, params={"slack_channel_id": "C000"})
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+async def test_list_by_slack_channel_skips_projects_not_live_or_without_repository(
+    service_client, db_session, project
+) -> None:
+    for name, kwargs in (
+        ("Proposal", {"status": ProjectStatus.PROPOSAL, "github_repo": "acme/p"}),
+        ("NoRepo", {"status": ProjectStatus.LIVE}),
+        ("BlankRepo", {"status": ProjectStatus.LIVE, "github_repo": ""}),
+    ):
+        await _project(db_session, name, slack_channel_id="C999", **kwargs)
+    body = (await service_client.get(LIST_PATH, params={"slack_channel_id": "C999"})).json()
+    assert [p["name"] for p in body] == ["Alpha"]
+
+
+@pytest.mark.parametrize("channel", ["", "C" * 51])
+async def test_list_rejects_a_slack_channel_out_of_bounds(service_client, project, channel) -> None:
+    response = await service_client.get(LIST_PATH, params={"slack_channel_id": channel})
+    assert response.status_code == 400
+
+
+@contextmanager
+def _count_queries(db: AsyncSession) -> Iterator[list[str]]:
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        statements.append(statement)
+
+    engine = db.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+async def _managed_project_with_token(db: AsyncSession, index: int) -> None:
+    manager = UserDB(
+        id=uuid4(),
+        email=f"pm{index}@test.com",
+        first_name="Pat",
+        last_name=f"Manager{index}",
+        slack_user_id=f"U{index}",
+    )
+    db.add(manager)
+    await db.commit()
+    project = await _project(
+        db,
+        f"Project{index}",
+        status=ProjectStatus.LIVE,
+        github_repo=f"acme/p{index}",
+        slack_channel_id="C777",
+        project_manager_id=manager.id,
+    )
+    await _with_token(db, project, date(2030, 1, index))
+
+
+@pytest.mark.parametrize("params", [{}, {"slack_channel_id": "C777"}])
+async def test_list_runs_the_same_queries_for_any_number_of_projects(
+    service_client, db_session, params
+) -> None:
+    await _managed_project_with_token(db_session, 1)
+    with _count_queries(db_session) as one_project:
+        first = await service_client.get(LIST_PATH, params=params)
+    for index in range(2, 7):
+        await _managed_project_with_token(db_session, index)
+    with _count_queries(db_session) as six_projects:
+        body = (await service_client.get(LIST_PATH, params=params)).json()
+    assert len(first.json()) == 1
+    assert len(body) == 6
+    assert all(p["project_manager"] is not None for p in body)
+    assert all(p["github_token"]["configured"] for p in body)
+    assert one_project
+    assert len(six_projects) == len(one_project)
 
 
 async def test_percent_encoded_path_is_404_even_with_valid_credential(
