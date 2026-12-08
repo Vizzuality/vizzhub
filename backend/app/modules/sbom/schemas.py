@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.sbom.services.environments import EnvironmentKind
 
@@ -94,6 +94,8 @@ class CoverageRow(BaseModel):
     staging_last_deploy_at: datetime | None
     staging_last_sbom_at: datetime | None
     fidelity: Fidelity | None
+    # Open findings without an active exception, overdue included.
+    open_findings: int
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -242,3 +244,82 @@ class CollectorComponentOut(BaseModel):
     dockerfile: str
     target: str | None
     source: str
+
+
+PolicyStatus = Literal["upcoming", "open", "overdue", "excepted", "resolved"]
+PolicyExceptionStatus = Literal["pending", "approved", "rejected"]
+
+
+class PolicyFinding(BaseModel):
+    id: UUID
+    project_id: UUID
+    project_name: str
+    rule: str
+    subject: str
+    detected_version: str | None
+    locations: list[Any]
+    source: str
+    status: PolicyStatus
+    first_detected_at: datetime
+    deadline_at: datetime
+    # Whole UTC days to the deadline, negative once overdue; null when resolved.
+    days_left: int | None
+    # The active exception covering the finding, if any.
+    exception_id: UUID | None
+
+
+class PolicyException(BaseModel):
+    id: UUID
+    project_id: UUID
+    project_name: str
+    rule: str
+    subject: str
+    reason: str
+    compensating_measures: str
+    requested_by_id: UUID | None
+    requested_by_name: str | None
+    requested_at: datetime
+    status: PolicyExceptionStatus
+    decided_by_id: UUID | None
+    decided_by_name: str | None
+    decided_at: datetime | None
+    decision_note: str | None
+    expires_at: datetime | None
+    active: bool
+
+
+class PolicyProjectStatus(BaseModel):
+    project_id: UUID
+    project_name: str
+    last_run_at: datetime
+    ok: bool
+    error: str | None
+    undetermined: list[dict[str, Any]]
+
+
+class PolicyRunStatus(BaseModel):
+    last_run_at: datetime | None
+    failed: list[PolicyProjectStatus]
+
+
+class ProjectPolicy(BaseModel):
+    findings: list[PolicyFinding]
+    exceptions: list[PolicyException]
+    status: PolicyProjectStatus | None
+
+
+class ExceptionRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    rule: str = Field(min_length=1, max_length=40)
+    subject: str = Field(min_length=1, max_length=255)
+    reason: str = Field(min_length=10, max_length=5000)
+    compensating_measures: str = Field(min_length=10, max_length=5000)
+
+
+class ExceptionDecision(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    note: str | None = Field(default=None, max_length=5000)
+    # Required to approve; ignored on reject.
+    expires_at: datetime | None = None

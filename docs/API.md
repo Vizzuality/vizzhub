@@ -1227,7 +1227,7 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sbom/search?q=<package>[&include_history=false&include_staging=false&limit=200]` | Projects whose SBOMs contain a package. `q`: `openssl`, `openssl < 3.0.15`, `lodash@4.17.21` (exact), a purl `pkg:npm/lodash@4.17.21` (qualifiers ignored) or a prefix `log4j*`. `limit` 1-1000; response has `items`, `total`, `truncated`. Production environments only unless `include_staging=true` (independent of `include_history`); hits carry `environment_kind`. `400` on an invalid query. |
-| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`) for production, plus `staging_status`, `staging_last_deploy_at` and `staging_last_sbom_at` (null when the project has no staging deploys or SBOMs), and `fidelity` (`exact`, `rebuilt` or `approximated`): the least exact fidelity among the project's current production documents, `null` when it has none. Platform-services documents are not counted as SBOMs. |
+| GET | `/sbom/coverage` | One row per live project with a GitHub repo: last deploy, last SBOM, `status` (`ok`, `missing`, `never`) for production, plus `staging_status`, `staging_last_deploy_at` and `staging_last_sbom_at` (null when the project has no staging deploys or SBOMs), and `fidelity` (`exact`, `rebuilt` or `approximated`): the least exact fidelity among the project's current production documents, `null` when it has none. Platform-services documents are not counted as SBOMs. `open_findings`: crypto-policy (POL09) findings that are open or overdue and not covered by an active exception. |
 | GET | `/sbom/projects/{project_id}` | Current SBOM documents of a project, one per component and environment, production first, then staging (`environment_kind`). Each document carries `fidelity`: `exact` (action uploads), `rebuilt` (collector rebuilt the same Dockerfile at the deploy commit) or `approximated` (final-stage base image plus the component's lockfiles, without a build). |
 | GET | `/sbom/projects/{project_id}/history[?limit=50]` | Previous documents, newest first (`limit` 1-200), same fields including `fidelity`. |
 | GET | `/sbom/documents/{document_id}/components` | Paginated components. Filters: `search`, `type`, `license`, `page`, `page_size`. `404` if the document does not exist. |
@@ -1248,6 +1248,29 @@ All require `sbom:view` (roles `user` and `manager`); downloads require `sbom:ex
 | POST | `/sbom/collector/failures` | The collector reports a failed build. Body `{"event_id": uuid, "component": "api", "error": "..."}`. Increments the component's attempt counter (it leaves `/sbom/collector/jobs` after 3) and stores the last 2000 characters of `error` on the deploy event. `204`; `400` invalid body; `401`; `403` `not_collector` or `not_collector_event`; `404` unknown event; `429` (30/minute). |
 
 Platform services are also returned by `/sbom/search` (same scope rules as image hits): hits have `source: "platform"` (image hits have `source: "image"`), `component: "platform"` and `version_known`. A service with no version matches every version constraint and has `version_known: false`.
+
+### Crypto policy (POL09)
+
+The daily `check_sbom_policy` job stores one finding per project, rule and subject. Rules:
+`prohibited_library`, `openssl_1`, `unsupported_runtime`, `unsupported_base_system`. A finding's
+`status` is its effective status, derived at read time: `upcoming` (end of support within 90
+days), `open`, `overdue` (open and past `deadline_at`), `excepted` (an approved exception has not
+expired yet; when it expires the finding is `open` or `overdue` again against its original
+deadline) or `resolved`. Reads require `sbom:view`; requesting an exception requires
+`sbom:manage`; approving or rejecting is admin only.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/sbom/policy/findings[?status=&rule=&source=&project_id=]` | Findings of live projects: `id`, `project_id`, `project_name`, `rule`, `subject`, `detected_version`, `locations`, `source` (`deployed` or `repository`), `status`, `first_detected_at`, `deadline_at`, `days_left` (whole UTC days to the deadline, negative when overdue, `null` when resolved) and `exception_id` (the active exception, if any). Resolved findings only with `status=resolved`. Overdue first, then by `deadline_at`. `400` invalid `status`. |
+| GET | `/sbom/policy/status` | `last_run_at` (latest check of any live project, `null` before the first run) and `failed`: live projects whose last check failed, each `project_id`, `project_name`, `last_run_at`, `ok`, `error`, `undetermined` (`[{subject, looked_at}]`). |
+| GET | `/sbom/projects/{project_id}/policy` | `{findings, exceptions, status}`: every finding of the project (resolved last), its exceptions newest first and its last run status (`null` if never checked). `404` unknown project. |
+| GET | `/sbom/policy/exceptions[?active=true\|false]` | Exceptions newest first: `id`, `project_id`, `project_name`, `rule`, `subject`, `reason`, `compensating_measures`, `requested_by_id`, `requested_by_name`, `requested_at`, `status` (`pending`, `approved`, `rejected`), `decided_by_id`, `decided_by_name`, `decided_at`, `decision_note`, `expires_at`, `active` (approved and not expired). `active=true` keeps active ones, `active=false` the rest. |
+| POST | `/sbom/projects/{project_id}/policy/exceptions` | `sbom:manage`. Body `rule`, `subject`, `reason` and `compensating_measures` (both at least 10 characters). `201` with the exception (`pending`); `400` invalid body; `404` no unresolved finding with that rule and subject; `409` a pending or active exception already exists. |
+| POST | `/sbom/policy/exceptions/{exception_id}/approve` | Admin. Body `{"note": str \| null, "expires_at": datetime}`; `expires_at` is required, in the future and at most 183 days ahead. `200` with the exception; `400`; `404`; `409` not pending. |
+| POST | `/sbom/policy/exceptions/{exception_id}/reject` | Admin. Body `{"note": str \| null}`. `200`; `404`; `409` not pending. |
+
+Notifications: entering an exception is recorded but not announced; its expiry is announced like
+any other change (overdue findings also to the leadership channel).
 
 ---
 
