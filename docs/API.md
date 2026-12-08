@@ -1251,7 +1251,7 @@ Platform services are also returned by `/sbom/search` (same scope rules as image
 
 ### Crypto policy (POL09)
 
-The daily `check_sbom_policy` job stores one finding per project, rule and subject. Rules:
+The daily `check_sbom_policy` job stores one finding per project, rule and subject. Findings come from the current production SBOMs, the GitHub dependency-graph SBOM and the repository files of every live project with a `github_repo`; a failed GitHub check resolves nothing and is recorded as `ok=false`. Rules:
 `prohibited_library`, `openssl_1`, `unsupported_runtime`, `unsupported_base_system`. A finding's
 `status` is its effective status, derived at read time: `upcoming` (end of support within 90
 days), `open`, `overdue` (open and past `deadline_at`), `excepted` (an approved exception has not

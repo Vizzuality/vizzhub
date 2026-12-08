@@ -85,6 +85,7 @@ app/
 │       ├── api/           # ingest (OIDC), webhook (deployment_status), read (search, coverage, downloads)
 │       ├── models/        # SbomRepository, SbomDocument (+ project links), SbomComponent, SbomDeployEvent
 │       ├── services/      # ingest, oidc, cyclonedx, spdx, query, coverage, deploy_check, storage (S3)
+│       ├── policy/        # POL09 crypto rules, parsers, sources (SBOM, GitHub, repo files), reconcile
 │       ├── scope.py       # sbom_project_scope(): the single live-project filter
 │       ├── router.py
 │       └── public.py
@@ -182,6 +183,7 @@ The Hub is a multi-module platform (scorecard, iso, tracker, capacity, sbom). Se
 
 ## Constraints
 
+- **SBOM policy check (POL09)**: `check_sbom_policy` job daily 06:30 UTC. Rules in `modules/sbom/policy/rules.py` (keep support windows current; a test fails when a component has no supported line left). One finding per (project, rule, subject); overdue/excepted derived at read time via `policy/status.py` `effective_status`. Failed GitHub check resolves nothing. Never touches Dependabot job.
 - **Targets vs Ideals**: Target = minimum acceptable (color coding). Ideal = perfect score (100 pts). SPI 0.85 → green (above target) but 85 points (not 100). Only SPI/CPI have explicit ideals.
 - **Snapshot types**: Capture creates BOTH cumulative and punctual. Manual fields synced between types; collector fields are NOT. EVM fields (cost_to_date, percent_completed, percent_planned) are derived from tracker data, not manual — see `TRACKER_EVM_FIELDS` in `MetricsDB`.
 - **Missing indicators are excluded, not penalized**: when an indicator value is `None` (data not collected, tool disabled, no source repo, etc.) the calculator drops it from the weighted average and redistributes weights among the available components. It does NOT contribute 0 (penalty) and does NOT contribute 0.5 (neutral). See `_weighted_average` in `app/modules/scorecard/services/calculators/base.py`.
