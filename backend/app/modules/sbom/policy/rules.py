@@ -13,10 +13,10 @@ class ProhibitedLibrary:
 
 
 PROHIBITED_LIBRARIES: tuple[ProhibitedLibrary, ...] = (
-    ProhibitedLibrary("pypi", "pycrypto", "cryptography"),
-    ProhibitedLibrary("pypi", "python-jose", "PyJWT with cryptography"),
-    ProhibitedLibrary("npm", "crypto-js", "node:crypto or Web Crypto API"),
-    ProhibitedLibrary("npm", "bcrypt-nodejs", "bcrypt"),
+    ProhibitedLibrary("pypi", "pycrypto", "cryptography or pycryptodome"),
+    ProhibitedLibrary("pypi", "python-jose", "pyjwt or joserfc"),
+    ProhibitedLibrary("npm", "crypto-js", "Web Crypto API or node:crypto"),
+    ProhibitedLibrary("npm", "bcrypt-nodejs", "bcrypt or bcryptjs"),
 )
 
 OPENSSL_PROHIBITED_MAJOR = 1
@@ -36,7 +36,7 @@ SUPPORT_WINDOWS: dict[str, dict[str, date]] = {
     "python": {
         "3.8": date(2024, 10, 7),
         "3.9": date(2025, 10, 31),
-        "3.10": date(2026, 10, 1),
+        "3.10": date(2026, 10, 31),
         "3.11": date(2027, 10, 31),
         "3.12": date(2028, 10, 31),
         "3.13": date(2029, 10, 31),

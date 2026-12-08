@@ -15,6 +15,12 @@ def test_prohibited_libraries_match_pol09_annex_a() -> None:
         ("npm", "crypto-js"),
         ("npm", "bcrypt-nodejs"),
     }
+    assert {p.name: p.replacement for p in PROHIBITED_LIBRARIES} == {
+        "pycrypto": "cryptography or pycryptodome",
+        "python-jose": "pyjwt or joserfc",
+        "crypto-js": "Web Crypto API or node:crypto",
+        "bcrypt-nodejs": "bcrypt or bcryptjs",
+    }
 
 
 def test_release_line() -> None:
@@ -45,4 +51,4 @@ def test_support_table_not_stale() -> None:
     # Intentional: fails when a component has no supported line left, forcing upkeep.
     today = date.today()
     for component, lines in SUPPORT_WINDOWS.items():
-        assert any(eol > today for eol in lines.values()), component
+        assert any(eol > today for eol in lines.values()), f"{component} has no supported line left"
