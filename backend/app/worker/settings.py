@@ -105,6 +105,7 @@ from app.worker.check_business_alerts import check_business_alerts  # noqa: E402
 from app.worker.check_dependabot import check_dependabot_alerts  # noqa: E402
 from app.worker.check_invoice_alerts import check_invoice_alerts  # noqa: E402
 from app.worker.check_sbom_coverage import check_sbom_coverage  # noqa: E402
+from app.worker.check_sbom_policy import check_sbom_policy  # noqa: E402
 from app.worker.cleanup_mcp_oauth import cleanup_mcp_oauth  # noqa: E402
 from app.worker.collect_iso_snapshot import collect_iso_snapshot  # noqa: E402
 from app.worker.export_iso_docs_gdrive import export_iso_docs_gdrive_task  # noqa: E402
@@ -124,6 +125,7 @@ WorkerSettings.functions = [
     check_business_alerts,
     check_invoice_alerts,
     check_sbom_coverage,
+    check_sbom_policy,
     collect_iso_snapshot,
     monthly_scorecard_capture,
     fetch_exchange_rates,
@@ -143,6 +145,7 @@ WorkerSettings.cron_jobs = [
     cron(check_business_alerts, hour=9, minute=0),
     cron(check_invoice_alerts, hour=9, minute=30),  # Daily — invoice advance + issue reminders
     cron(check_sbom_coverage, minute={0, 15, 30, 45}),  # Every 15 minutes
+    cron(check_sbom_policy, hour=6, minute=30),  # Daily 06:30 UTC — POL09 crypto policy
     cron(collect_iso_snapshot, day=1, hour=6, minute=0),  # Monthly 1st at 6 AM UTC
     cron(monthly_scorecard_capture, day=5, hour=2, minute=0),  # Monthly 5th at 2 AM UTC
     cron(fetch_exchange_rates, hour=14, minute=30),  # Daily — ECB publishes ~14:00 UTC

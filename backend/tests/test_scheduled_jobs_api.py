@@ -18,7 +18,7 @@ class TestListScheduledJobs:
         response = await client.get("/api/admin/jobs/scheduled")
         assert response.status_code == 200
         data = response.json()
-        assert len(data) == 11
+        assert len(data) == 12
 
         job_names = {job["name"] for job in data}
         assert "check_dependabot_alerts" in job_names
@@ -31,6 +31,7 @@ class TestListScheduledJobs:
         assert "refresh_devstack_sources" in job_names
         assert "send_report_confirmation_reminder" in job_names
         assert "rotate_reporting_period" in job_names
+        assert "check_sbom_policy" in job_names
 
         for job in data:
             assert "name" in job

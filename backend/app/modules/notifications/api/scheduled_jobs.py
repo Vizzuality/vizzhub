@@ -71,6 +71,17 @@ SCHEDULED_JOBS = {
         "channel_setting_key": "leadership_channel_id",
         "channel_label": "Leadership Channel",
     },
+    "check_sbom_policy": {
+        "name": "check_sbom_policy",
+        "schedule": "Daily 06:30 UTC",
+        "description": (
+            "Checks live projects against the POL09 crypto policy (prohibited libraries, "
+            "OpenSSL 1.x, unsupported runtimes and base systems) and posts state changes "
+            "to the project channel, overdue findings also to leadership"
+        ),
+        "channel_setting_key": "leadership_channel_id",
+        "channel_label": "Leadership Channel",
+    },
     "collect_iso_snapshot": {
         "name": "collect_iso_snapshot",
         "schedule": "Monthly on 1st at 6:00 AM UTC",
