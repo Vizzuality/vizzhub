@@ -24,7 +24,7 @@ def _lowest_allowed(spec: str) -> str | None:
     lowest: str | None = None
     for alternative in spec.split("||"):
         for clause in re.split(r"[,\s]+", alternative.strip()):
-            if not clause or clause.startswith("<"):
+            if not clause or clause.startswith(("<", "!=")):
                 continue
             match = _VERSION.search(clause)
             if match is None:

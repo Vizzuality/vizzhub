@@ -27,13 +27,21 @@ SUPPORT_WINDOWS: dict[str, dict[str, date]] = {
     # nodejs.org release schedule (end of maintenance).
     "node": {
         "16": date(2023, 9, 11),
+        "17": date(2022, 6, 1),
         "18": date(2025, 4, 30),
+        "19": date(2023, 6, 1),
         "20": date(2026, 4, 30),
+        "21": date(2024, 6, 1),
         "22": date(2027, 4, 30),
+        "23": date(2025, 6, 1),
         "24": date(2028, 4, 30),
+        "25": date(2026, 6, 1),
+        "26": date(2029, 4, 30),
     },
     # devguide.python.org/versions (end of security fixes).
     "python": {
+        "3.6": date(2021, 12, 23),
+        "3.7": date(2023, 6, 27),
         "3.8": date(2024, 10, 7),
         "3.9": date(2025, 10, 31),
         "3.10": date(2026, 10, 31),
@@ -87,5 +95,21 @@ def release_line(component: str, version: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _line_key(line: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in line.split("."))
+
+
 def end_of_support(component: str, line: str) -> date | None:
-    return SUPPORT_WINDOWS.get(component, {}).get(line)
+    """End of support of a release line; None for unknown components and for lines newer
+    than the table.
+
+    A line older than every listed line is long past its supplier's end of support, so it
+    takes the oldest listed line's date: already expired, never silently compliant.
+    """
+    windows = SUPPORT_WINDOWS.get(component, {})
+    if line in windows:
+        return windows[line]
+    if not windows:
+        return None
+    oldest = min(windows, key=_line_key)
+    return windows[oldest] if _line_key(line) < _line_key(oldest) else None

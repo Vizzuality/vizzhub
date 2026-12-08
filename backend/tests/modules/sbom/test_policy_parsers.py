@@ -102,3 +102,23 @@ def test_node_and_python_versions():
     assert python_version_from(None, None, "python-3.9.18") == "3.9.18"
     assert python_version_from(None, "not toml [[[", None) is None
     assert python_version_from(None, None, None) is None
+
+
+def test_not_equal_clauses_are_skipped():
+    pyproject = '[project]\nrequires-python = "!=3.9.*,>=3.8"\n'
+    assert python_version_from(None, pyproject, None) == "3.8"
+    assert node_version_from(None, '{"engines":{"node":"!=21, >=20"}}') == "20"
+
+
+def test_arg_substitution_matches_whole_names():
+    df = "ARG NODE=20\nARG NODE_IMAGE=node:22-alpine\nFROM $NODE_IMAGE\n"
+    assert final_base_image(df) == "node:22-alpine"
+    df = "ARG NODE=20\nFROM ${NODE_IMAGE}\n"
+    assert final_base_image(df) is None
+    df = "ARG NODE=20\nFROM $NODE_IMAGE\n"
+    assert final_base_image(df) is None
+
+
+def test_arg_values_referencing_other_args_resolve():
+    df = "ARG BASE=node:${V}-alpine\nARG V=20\nFROM ${BASE}\n"
+    assert final_base_image(df) == "node:20-alpine"

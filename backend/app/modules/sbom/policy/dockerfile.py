@@ -8,6 +8,7 @@ MAX_STAGE_HOPS = 10
 _ARG_VALUE = re.compile(r'"(.*)"')
 _ALPINE_TOKEN = re.compile(r"alpine(\d++(?:\.\d++)*+)")
 _VERSION_TOKEN = re.compile(r"\d++(?:\.\d++)*+")
+_ARG_REFERENCE = re.compile(r"\$\{(\w+)\}|\$(\w+)\b")
 
 _DEBIAN_CODENAMES = {"buster": "10", "bullseye": "11", "bookworm": "12", "trixie": "13"}
 _UBUNTU_CODENAMES = {"focal": "20.04", "jammy": "22.04", "noble": "24.04"}
@@ -22,8 +23,17 @@ class RuntimeHit:
 
 
 def _substitute(base: str, args: dict[str, str]) -> str:
-    for name, value in args.items():
-        base = base.replace("${" + name + "}", value).replace("$" + name, value)
+    """Replace known ARG references, whole names only; unknown ones stay as written."""
+
+    def replace(match: re.Match[str]) -> str:
+        return args.get(match.group(1) or match.group(2), match.group(0))
+
+    # Repeat for ARG values that reference earlier ARGs; bounded against cycles.
+    for _ in range(MAX_STAGE_HOPS):
+        substituted = _ARG_REFERENCE.sub(replace, base)
+        if substituted == base:
+            break
+        base = substituted
     return base
 
 

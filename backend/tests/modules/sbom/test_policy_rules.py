@@ -52,3 +52,26 @@ def test_support_table_not_stale() -> None:
     today = date.today()
     for component, lines in SUPPORT_WINDOWS.items():
         assert any(eol > today for eol in lines.values()), f"{component} has no supported line left"
+
+
+def test_lines_older_than_the_table_take_the_oldest_listed_eol() -> None:
+    assert end_of_support("node", "14") == SUPPORT_WINDOWS["node"]["16"]
+    assert end_of_support("python", "3.5") == SUPPORT_WINDOWS["python"]["3.6"]
+    assert end_of_support("python", "2.7") == SUPPORT_WINDOWS["python"]["3.6"]
+    assert end_of_support("debian", "9") == SUPPORT_WINDOWS["debian"]["10"]
+    assert end_of_support("ubuntu", "16.04") == SUPPORT_WINDOWS["ubuntu"]["18.04"]
+    assert end_of_support("alpine", "3.12") == SUPPORT_WINDOWS["alpine"]["3.16"]
+    # Compared numerically, not as strings: "3.9" sorts after "3.16" as text.
+    assert end_of_support("alpine", "3.9") == SUPPORT_WINDOWS["alpine"]["3.16"]
+    assert end_of_support("node", "100") is None
+
+
+def test_supplier_dates_for_odd_and_old_lines() -> None:
+    node = SUPPORT_WINDOWS["node"]
+    assert node["19"] == date(2023, 6, 1)
+    assert node["21"] == date(2024, 6, 1)
+    assert node["23"] == date(2025, 6, 1)
+    assert node["25"] == date(2026, 6, 1)
+    assert node["26"] == date(2029, 4, 30)
+    assert SUPPORT_WINDOWS["python"]["3.6"] == date(2021, 12, 23)
+    assert SUPPORT_WINDOWS["python"]["3.7"] == date(2023, 6, 27)

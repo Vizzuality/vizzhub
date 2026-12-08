@@ -1,5 +1,8 @@
 from datetime import date, timedelta
 
+import pytest
+
+from app.modules.sbom.policy.dockerfile import image_subjects
 from app.modules.sbom.policy.evaluate import (
     Observation,
     Violation,
@@ -147,3 +150,43 @@ def test_effective_date() -> None:
     assert effective_date(runtime, date(2027, 2, 1)) == date(2027, 2, 1)
     lib = Violation("prohibited_library", "crypto-js", "1", ["x"], "repository", None, False)
     assert effective_date(lib, TODAY) == TODAY
+
+
+@pytest.mark.parametrize(
+    ("component", "version", "rule"),
+    [
+        ("node", "14.21.3", "unsupported_runtime"),
+        ("python", "3.5.10", "unsupported_runtime"),
+        ("python", "3.7", "unsupported_runtime"),
+        ("debian", "9", "unsupported_base_system"),
+        ("ubuntu", "16.04", "unsupported_base_system"),
+        ("alpine", "3.12.12", "unsupported_base_system"),
+    ],
+)
+def test_line_older_than_the_table_is_expired(component: str, version: str, rule: str) -> None:
+    obs = [Observation("runtime", component, component, version, "Dockerfile", "repository")]
+    (v,) = evaluate(obs, TODAY)
+    assert (v.rule, v.subject, v.upcoming) == (rule, component, False)
+    assert v.end_of_support is not None and v.end_of_support < TODAY
+    assert effective_date(v, TODAY) == TODAY
+
+
+def test_python_37_image_is_a_violation() -> None:
+    hits = image_subjects("python:3.7-slim")
+    obs = [
+        Observation("runtime", h.component, h.component, h.version, "D", "repository") for h in hits
+    ]
+    assert [(v.rule, v.subject) for v in evaluate(obs, TODAY)] == [
+        ("unsupported_runtime", "python")
+    ]
+
+
+@pytest.mark.parametrize("ecosystem", ["npm", "pypi"])
+def test_language_packages_named_openssl_are_not_openssl_1(ecosystem: str) -> None:
+    obs = [Observation("package", ecosystem, "openssl", "1.0.4", "a", "repository")]
+    assert evaluate(obs, TODAY) == []
+
+
+def test_generic_openssl_1_is_detected() -> None:
+    obs = [Observation("package", "generic", "openssl", "1.1.1w", "a", "deployed")]
+    assert [v.rule for v in evaluate(obs, TODAY)] == ["openssl_1"]

@@ -25,6 +25,9 @@ RULE_BASE_SYSTEM = "unsupported_base_system"
 
 OPENSSL_PACKAGES = frozenset({"openssl", "libssl1.1", "libssl1.0.0", "libssl1.0.2", "libcrypto1.1"})
 BASE_SYSTEMS = frozenset({"debian", "ubuntu", "alpine"})
+# System packaging only: npm or PyPI packages that happen to be called "openssl" are not
+# the OpenSSL library.
+OPENSSL_ECOSYSTEMS = frozenset({"deb", "apk", "generic"})
 
 _PROHIBITED = {(p.ecosystem, normalize_name(p.name)): p.name for p in PROHIBITED_LIBRARIES}
 _UPSTREAM_MAJOR = re.compile(r"^(?:\d+:)?(\d+)(?=[.\-+~]|$)")
@@ -60,7 +63,11 @@ class _Hit:
 
 
 def _is_openssl_1(observation: Observation) -> bool:
-    if observation.name.lower() not in OPENSSL_PACKAGES or not observation.version:
+    if (
+        observation.ecosystem_or_component not in OPENSSL_ECOSYSTEMS
+        or observation.name.lower() not in OPENSSL_PACKAGES
+        or not observation.version
+    ):
         return False
     match = _UPSTREAM_MAJOR.match(observation.version.strip())
     return match is not None and int(match.group(1)) == OPENSSL_PROHIBITED_MAJOR
