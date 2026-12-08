@@ -82,15 +82,17 @@ def _is_dockerfile(path: str) -> bool:
     )
 
 
-async def _read(
-    client: httpx.AsyncClient, token: str, repo: str, branch: str, path: str
-) -> str | None:
+async def _read(client: httpx.AsyncClient, token: str, repo: str, branch: str, path: str) -> str:
     url = f"/repos/{repo}/contents/{quote(path)}?ref={quote(branch)}"
-    try:
-        response = await _get(client, token, url, "file", "application/vnd.github.raw")
-    except RepositoryCheckError:
-        return None
+    response = await _get(client, token, url, f"file {path}", "application/vnd.github.raw")
     return response.text
+
+
+def _json(response: httpx.Response, what: str) -> Any:
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise RepositoryCheckError(f"{what} unavailable (malformed response)") from exc
 
 
 def _runtime(component: str, version: str, location: str) -> Observation:
@@ -101,20 +103,28 @@ async def repository_observations(
     client: httpx.AsyncClient, token: str, repo: str
 ) -> tuple[list[Observation], list[dict[str, Any]]]:
     graph = await _get(client, token, f"/repos/{repo}/dependency-graph/sbom", "dependency graph")
-    observations = _graph_observations(graph.json())
-    info = await _get(client, token, f"/repos/{repo}", "repository")
-    branch = info.json()["default_branch"]
-    tree_response = await _get(
-        client, token, f"/repos/{repo}/git/trees/{quote(branch)}?recursive=1", "file tree"
-    )
-    paths = sorted(e["path"] for e in tree_response.json().get("tree", []) if e["type"] == "blob")
+    try:
+        observations = _graph_observations(_json(graph, "dependency graph"))
+        info = await _get(client, token, f"/repos/{repo}", "repository")
+        branch = _json(info, "repository")["default_branch"]
+        if not isinstance(branch, str) or not branch:
+            raise TypeError("default_branch")
+        tree_response = await _get(
+            client, token, f"/repos/{repo}/git/trees/{quote(branch)}?recursive=1", "file tree"
+        )
+        tree = _json(tree_response, "file tree")
+        if tree.get("truncated"):
+            raise RepositoryCheckError("file tree truncated")
+        paths = sorted(e["path"] for e in tree["tree"] if e["type"] == "blob")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise RepositoryCheckError("repository data unavailable (malformed response)") from exc
     dockerfiles = [p for p in paths if _is_dockerfile(p)][:MAX_DOCKERFILES]
 
     base_looked: list[str] = []
     base_found = False
     for path in dockerfiles:
         content = await _read(client, token, repo, branch, path)
-        image = final_base_image(content) if content else None
+        image = final_base_image(content)
         hits = image_subjects(image) if image else []
         base_looked.append(path)
         base_found = base_found or any(h.component in BASE_SYSTEMS for h in hits)
@@ -135,23 +145,29 @@ async def repository_observations(
         }
         node_looked.extend(files[n] for n in NODE_FILES if n in files)
         python_looked.extend(files[n] for n in PYTHON_FILES if n in files)
-        nvmrc = contents.get(".nvmrc") or contents.get(".node-version")
-        node = node_version_from(nvmrc, contents.get("package.json"))
+        node_pin = contents.get(".nvmrc") or contents.get(".node-version")
+        node = node_version_from(node_pin, contents.get("package.json"))
         if node:
             node_found = True
-            source = next(
-                files[n] for n in (".nvmrc", ".node-version", "package.json") if n in files
+            name = ".nvmrc" if contents.get(".nvmrc") else ".node-version"
+            observations.append(
+                _runtime(
+                    "node", node, files[name if node_pin and node_pin.strip() else "package.json"]
+                )
             )
-            observations.append(_runtime("node", node, source))
+        python_pin = contents.get(".python-version")
         python = python_version_from(
-            contents.get(".python-version"),
-            contents.get("pyproject.toml"),
-            contents.get("runtime.txt"),
+            python_pin, contents.get("pyproject.toml"), contents.get("runtime.txt")
         )
         if python:
             python_found = True
-            source = next(files[n] for n in PYTHON_FILES if n in files)
-            observations.append(_runtime("python", python, source))
+            if python_pin and python_pin.strip():
+                name = ".python-version"
+            elif python_version_from(None, contents.get("pyproject.toml"), None):
+                name = "pyproject.toml"
+            else:
+                name = "runtime.txt"
+            observations.append(_runtime("python", python, files[name]))
 
     undetermined: list[dict[str, Any]] = []
     if dockerfiles and not base_found:

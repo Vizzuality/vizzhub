@@ -24,7 +24,13 @@ REPO_ID = 7700
 
 
 def _github(
-    files: dict[str, str], graph_status: int = 200, repo_status: int = 200
+    files: dict[str, str],
+    graph_status: int = 200,
+    repo_status: int = 200,
+    file_status: int = 200,
+    truncated: bool = False,
+    repo_body: dict[str, Any] | None = None,
+    file_error: bool = False,
 ) -> httpx.AsyncClient:
     tree = [{"path": p, "type": "blob"} for p in files]
 
@@ -34,11 +40,15 @@ def _github(
         if path == f"/repos/{REPO}/dependency-graph/sbom":
             return httpx.Response(graph_status, json=GRAPH)
         if path == f"/repos/{REPO}":
-            return httpx.Response(repo_status, json={"default_branch": "main"})
+            return httpx.Response(repo_status, json=repo_body or {"default_branch": "main"})
         if path == f"/repos/{REPO}/git/trees/main":
-            return httpx.Response(200, json={"tree": tree})
+            return httpx.Response(200, json={"tree": tree, "truncated": truncated})
         prefix = f"/repos/{REPO}/contents/"
         if path.startswith(prefix) and path[len(prefix) :] in files:
+            if file_error:
+                raise httpx.ReadTimeout("slow", request=request)
+            if file_status != 200:
+                return httpx.Response(file_status)
             assert request.headers["Accept"] == "application/vnd.github.raw"
             return httpx.Response(200, text=files[path[len(prefix) :]])
         return httpx.Response(404)
@@ -89,6 +99,53 @@ async def test_server_error_raises_repository_check_error() -> None:
     with pytest.raises(RepositoryCheckError) as exc:
         await repository_observations(client, "tok", REPO)
     assert "500" in exc.value.reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [404, 403, 500])
+async def test_listed_file_fetch_failure_raises(status: int) -> None:
+    client = _github({"web/Dockerfile": "FROM node:20\n"}, file_status=status)
+    with pytest.raises(RepositoryCheckError) as exc:
+        await repository_observations(client, "tok", REPO)
+    assert "web/Dockerfile" in exc.value.reason
+    assert str(status) in exc.value.reason
+
+
+@pytest.mark.asyncio
+async def test_listed_file_timeout_raises() -> None:
+    client = _github({"Dockerfile": "FROM node:20\n"}, file_error=True)
+    with pytest.raises(RepositoryCheckError):
+        await repository_observations(client, "tok", REPO)
+
+
+@pytest.mark.asyncio
+async def test_truncated_tree_raises() -> None:
+    client = _github({"Dockerfile": "FROM node:20\n"}, truncated=True)
+    with pytest.raises(RepositoryCheckError) as exc:
+        await repository_observations(client, "tok", REPO)
+    assert "truncated" in exc.value.reason
+
+
+@pytest.mark.asyncio
+async def test_missing_default_branch_raises() -> None:
+    client = _github({}, repo_body={"name": "shop"})
+    with pytest.raises(RepositoryCheckError):
+        await repository_observations(client, "tok", REPO)
+
+
+@pytest.mark.asyncio
+async def test_runtime_location_is_the_file_that_produced_the_version() -> None:
+    client = _github(
+        {
+            "package.json": '{"engines": {"node": ">=20"}}',
+            "pyproject.toml": "[project]\nname='x'\n",
+            "runtime.txt": "python-3.11.4\n",
+        }
+    )
+    observations, _ = await repository_observations(client, "tok", REPO)
+    keys = _keys(observations)
+    assert ("runtime", "node", "20", "package.json") in keys
+    assert ("runtime", "python", "3.11.4", "runtime.txt") in keys
 
 
 @pytest.mark.asyncio

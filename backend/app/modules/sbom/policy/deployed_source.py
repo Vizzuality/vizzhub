@@ -57,7 +57,7 @@ async def deployed_observations(db: AsyncSession, project_id: UUID) -> list[Obse
         .order_by(SbomDocumentDB.component, SbomDocumentDB.id, SbomComponentDB.id)
     )
     observations: list[Observation] = []
-    distro_seen: set[object] = set()
+    distro_seen: set[UUID] = set()
     for document_id, location, component in rows.all():
         purl_type = _purl_type(component.purl)
         if purl_type in PACKAGE_TYPES:
