@@ -75,3 +75,8 @@ def test_supplier_dates_for_odd_and_old_lines() -> None:
     assert node["26"] == date(2029, 4, 30)
     assert SUPPORT_WINDOWS["python"]["3.6"] == date(2021, 12, 23)
     assert SUPPORT_WINDOWS["python"]["3.7"] == date(2023, 6, 27)
+
+
+def test_ubuntu_interim_lines_are_listed() -> None:
+    for line in ("23.10", "24.10", "25.04", "25.10"):
+        assert end_of_support("ubuntu", line) is not None, line

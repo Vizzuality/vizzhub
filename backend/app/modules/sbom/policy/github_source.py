@@ -36,6 +36,8 @@ class RepositoryRateLimitedError(RepositoryCheckError):
 
 
 def _is_rate_limited(response: httpx.Response) -> bool:
+    if response.status_code == 429:
+        return True
     return response.status_code in RATE_LIMIT_STATUSES and (
         response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
     )
