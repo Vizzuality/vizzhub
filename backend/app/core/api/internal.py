@@ -197,18 +197,17 @@ async def list_projects(
     slack_channel_id: Annotated[str | None, Query(min_length=1, max_length=50)] = None,
 ) -> list[InternalProjectDetail]:
     _log_call(caller, "list_projects")
-    query = (
+    result = await db.execute(
         select(ProjectDB)
         .where(
             ProjectDB.status == ProjectStatus.LIVE.value,
             ProjectDB.github_repo.is_not(None),
             ProjectDB.github_repo != "",
+            *([ProjectDB.slack_channel_id == slack_channel_id] if slack_channel_id else []),
         )
         .order_by(ProjectDB.name)
     )
-    if slack_channel_id is not None:
-        query = query.where(ProjectDB.slack_channel_id == slack_channel_id)
-    return await _details(db, list((await db.execute(query)).scalars()))
+    return await _details(db, list(result.scalars()))
 
 
 @router.get(
