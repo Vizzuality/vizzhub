@@ -14,7 +14,7 @@ from app.modules.sbom.models.policy import (
     SbomPolicyProjectStatusDB,
 )
 from app.modules.sbom.policy.evaluate import RULE_PROHIBITED, RULE_RUNTIME, Violation
-from app.modules.sbom.policy.exceptions_service import active_exception
+from app.modules.sbom.policy.exceptions_service import active_exception, effective_status
 from app.modules.sbom.policy.findings_service import (
     reconcile_project,
     record_project_status,
@@ -251,6 +251,69 @@ async def test_active_exception_requires_approved_and_unexpired(
     assert found is not None and found.id == valid.id
     assert (
         await active_exception(db_session, live_project.id, RULE_PROHIBITED, "other", NOW) is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_active_exception_emits_excepted_once_then_overdue_after_expiry(
+    db_session: AsyncSession, live_project: ProjectDB
+) -> None:
+    await reconcile_project(db_session, live_project.id, [_library()], NOW)
+    db_session.add(
+        SbomPolicyExceptionDB(
+            project_id=live_project.id,
+            rule=RULE_PROHIBITED,
+            subject="crypto-js",
+            reason="r",
+            compensating_measures="m",
+            requested_at=NOW,
+            status="approved",
+            expires_at=NOW + timedelta(days=40),
+        )
+    )
+    await db_session.flush()
+
+    excepted = await reconcile_project(
+        db_session, live_project.id, [_library()], NOW + timedelta(days=1)
+    )
+    assert [c.new_state for c in excepted] == ["excepted"]
+    # Past the deadline but still covered: no new transition.
+    assert (
+        await reconcile_project(db_session, live_project.id, [_library()], NOW + timedelta(days=35))
+        == []
+    )
+
+    expired = await reconcile_project(
+        db_session, live_project.id, [_library()], NOW + timedelta(days=41)
+    )
+    assert [c.new_state for c in expired] == ["overdue"]
+    finding = await _finding(db_session, live_project, "crypto-js")
+    assert finding.notified_state == "overdue"
+    assert finding.deadline_at == TODAY_MIDNIGHT + timedelta(days=30)
+
+
+def _stored(status: str, deadline_at: datetime) -> SbomPolicyFindingDB:
+    return SbomPolicyFindingDB(status=status, deadline_at=deadline_at)
+
+
+def _waiver(status: str, expires_at: datetime | None) -> SbomPolicyExceptionDB:
+    return SbomPolicyExceptionDB(status=status, expires_at=expires_at)
+
+
+def test_effective_status_derives_overdue_and_excepted() -> None:
+    past, future = NOW - timedelta(days=1), NOW + timedelta(days=1)
+
+    assert effective_status(_stored("open", future), None, NOW) == "open"
+    assert effective_status(_stored("open", past), None, NOW) == "overdue"
+    assert effective_status(_stored("upcoming", future), None, NOW) == "upcoming"
+    assert effective_status(_stored("open", past), _waiver("approved", future), NOW) == "excepted"
+    assert effective_status(_stored("upcoming", future), _waiver("approved", future), NOW) == (
+        "excepted"
+    )
+    assert effective_status(_stored("open", past), _waiver("approved", past), NOW) == "overdue"
+    assert effective_status(_stored("open", past), _waiver("pending", None), NOW) == "overdue"
+    assert effective_status(_stored("resolved", past), _waiver("approved", future), NOW) == (
+        "resolved"
     )
 
 

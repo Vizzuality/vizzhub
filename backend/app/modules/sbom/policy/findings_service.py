@@ -7,7 +7,7 @@ first instant after 00:00 UTC on its deadline date.
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -16,13 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.policy import SbomPolicyFindingDB, SbomPolicyProjectStatusDB
 from app.modules.sbom.policy.evaluate import Violation, deadline_for, effective_date
+from app.modules.sbom.policy.exceptions_service import active_exceptions
+from app.modules.sbom.policy.status import (
+    STATUS_OPEN,
+    STATUS_RESOLVED,
+    STATUS_UPCOMING,
+    EffectiveStatus,
+    effective_status,
+)
 
-type FindingState = Literal["upcoming", "open", "overdue", "resolved"]
-
-STATUS_UPCOMING = "upcoming"
-STATUS_OPEN = "open"
-STATUS_RESOLVED = "resolved"
-STATE_OVERDUE = "overdue"
 # A finding that comes back within this window keeps its original deadline, so
 # briefly removing and re-adding a dependency cannot restart the clock.
 REOPEN_WINDOW = timedelta(days=30)
@@ -34,7 +36,7 @@ class StateChange:
     rule: str
     subject: str
     detected_version: str | None
-    new_state: FindingState
+    new_state: EffectiveStatus
     deadline_at: datetime
 
 
@@ -56,22 +58,13 @@ def _observe(finding: SbomPolicyFindingDB, violation: Violation, now: datetime) 
     finding.last_seen_at = now
 
 
-def _current_state(finding: SbomPolicyFindingDB, now: datetime) -> FindingState:
-    if finding.status == STATUS_OPEN and finding.deadline_at < now:
-        return STATE_OVERDUE
-    if finding.status == STATUS_UPCOMING:
-        return STATUS_UPCOMING
-    if finding.status == STATUS_OPEN:
-        return STATUS_OPEN
-    return STATUS_RESOLVED
-
-
 async def reconcile_project(
     db: AsyncSession, project_id: UUID, violations: list[Violation], now: datetime
 ) -> list[StateChange]:
     """Upsert findings from this run's violations and return the unnotified transitions.
 
-    Every returned change is marked as notified; exceptions do not hold it back.
+    Every returned change is marked as notified. An active exception is a state of its
+    own ("excepted"), so its expiry is a later transition the job notifies.
     """
     rows = (
         await db.execute(
@@ -106,9 +99,11 @@ async def reconcile_project(
 
     await db.flush()
 
+    exceptions = await active_exceptions(db, now, project_id)
     changes: list[StateChange] = []
     for finding in sorted(findings.values(), key=lambda f: (f.subject, f.rule)):
-        state = _current_state(finding, now)
+        exception = exceptions.get((project_id, finding.rule, finding.subject))
+        state = effective_status(finding, exception, now)
         if state == finding.notified_state:
             continue
         finding.notified_state = state

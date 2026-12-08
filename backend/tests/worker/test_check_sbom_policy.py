@@ -210,7 +210,7 @@ async def test_job_falls_back_to_leadership_without_project_channel(
 
 
 @pytest.mark.asyncio
-async def test_job_skips_notifying_excepted_findings(
+async def test_job_records_excepted_findings_without_sending(
     db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = datetime.now(UTC)
@@ -235,10 +235,58 @@ async def test_job_skips_notifying_excepted_findings(
     result = await job.check_sbom_policy({"db": db_session})
 
     assert sent == []
-    # The change is still recorded: the exception only mutes the message.
+    # The transition is still recorded, so the expiry is a new state that gets notified.
     findings = await _findings(db_session)
-    assert [(f.status, f.notified_state) for f in findings] == [("open", "open")]
+    assert [(f.status, f.notified_state) for f in findings] == [("open", "excepted")]
     assert result["changes"] == 1
+
+
+@pytest.mark.asyncio
+async def test_job_notifies_overdue_when_exception_expires(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    db_session.add_all(
+        [
+            SbomPolicyFindingDB(
+                project_id=live_project.id,
+                rule=RULE_PROHIBITED,
+                subject="pycrypto",
+                detected_version="2.6.1",
+                locations=["uv.lock"],
+                source="repository",
+                status="open",
+                first_detected_at=now - timedelta(days=90),
+                effective_at=now - timedelta(days=90),
+                deadline_at=now - timedelta(days=60),
+                last_seen_at=now - timedelta(days=1),
+                notified_state="excepted",
+            ),
+            SbomPolicyExceptionDB(
+                project_id=live_project.id,
+                rule=RULE_PROHIBITED,
+                subject="pycrypto",
+                reason="r",
+                compensating_measures="m",
+                requested_at=now - timedelta(days=80),
+                status="approved",
+                expires_at=now - timedelta(hours=1),
+            ),
+        ]
+    )
+    await db_session.commit()
+    _patch_tokens(monkeypatch)
+    _patch_repository(monkeypatch, [PYCRYPTO])
+    sent = _patch_slack(monkeypatch)
+    await _alert(db_session)
+
+    await job.check_sbom_policy({"db": db_session})
+
+    url = f"https://hub.vizzuality.com/projects/{live_project.id}/sbom"
+    message = f"policy|pycrypto 2.6.1: overdue|{url}"
+    assert sent == [("CPROJ", message), ("CLEAD", message)]
+    findings = await _findings(db_session)
+    assert [f.notified_state for f in findings] == ["overdue"]
 
 
 @pytest.mark.asyncio

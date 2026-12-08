@@ -15,14 +15,13 @@ from app.core.services.integration_token_service import IntegrationTokenService
 from app.modules.notifications.public import AlertDefinitionDB, AlertService, SlackService
 from app.modules.sbom.policy.deployed_source import deployed_observations
 from app.modules.sbom.policy.evaluate import evaluate, merge_sources
-from app.modules.sbom.policy.exceptions_service import active_exception
 from app.modules.sbom.policy.findings_service import (
-    STATE_OVERDUE,
     StateChange,
     reconcile_project,
     record_project_status,
 )
 from app.modules.sbom.policy.github_source import RepositoryCheckError, repository_observations
+from app.modules.sbom.policy.status import STATE_EXCEPTED, STATE_OVERDUE
 from app.modules.sbom.scope import sbom_project_scope
 from app.utils.slack import get_slack_bot_token, get_slack_leadership_channel
 from app.worker.utils import complete_job_run, complete_with_error, start_job_run
@@ -173,13 +172,12 @@ async def _send(
     return ok
 
 
-async def _notify(
-    db: AsyncSession, project: _Project, changes: list[StateChange], now: datetime
-) -> int:
-    """Post the project's changes; returns how many messages were sent."""
-    notifiable = [
-        c for c in changes if await active_exception(db, project.id, c.rule, c.subject, now) is None
-    ]
+async def _notify(db: AsyncSession, project: _Project, changes: list[StateChange]) -> int:
+    """Post the project's changes; returns how many messages were sent.
+
+    Entering an exception is recorded but not announced; its expiry is.
+    """
+    notifiable = [c for c in changes if c.new_state != STATE_EXCEPTED]
     if not notifiable:
         return 0
     alert = await _enabled_alert(db)
@@ -234,7 +232,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
                 if not outcome.changes:
                     continue
                 try:
-                    alerts_sent += await _notify(db, project, outcome.changes, now)
+                    alerts_sent += await _notify(db, project, outcome.changes)
                 except Exception:
                     await db.rollback()
                     logger.exception("sbom_policy_notify_failed", project_id=str(project.id))
