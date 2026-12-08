@@ -8,6 +8,7 @@ import { SbomComponentsTable } from '../components/SbomComponentsTable';
 import { componentsUrlSchema } from '../components/componentsUrlSchema';
 import { DeployEnvironmentsSection } from '../components/DeployEnvironmentsSection';
 import { CollectorComponentsSection } from '../components/CollectorComponentsSection';
+import { ProjectPolicySection } from '../components/ProjectPolicySection';
 import { PlatformServicesSection } from '../components/PlatformServicesSection';
 import { SbomPrintDocument } from '../components/SbomPrintDocument';
 import type { PrintableDocument } from '../components/SbomPrintDocument';
@@ -74,6 +75,7 @@ export default function ProjectSbom(): JSX.Element {
         <p className="text-muted-foreground text-sm py-8 text-center">
           No SBOM yet. SBOMs arrive with production deploys.
         </p>
+        <ProjectPolicySection projectId={projectId} />
         <PlatformServicesSection projectId={projectId} />
         <DeployEnvironmentsSection projectId={projectId} />
         <CollectorComponentsSection projectId={projectId} />
@@ -109,6 +111,8 @@ export default function ProjectSbom(): JSX.Element {
           Could not prepare the PDF
         </p>
       )}
+
+      <ProjectPolicySection projectId={projectId} />
 
       <h2 className="text-base font-semibold">Production</h2>
       {productionDocs.length === 0 ? (
