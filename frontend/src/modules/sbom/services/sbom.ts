@@ -6,9 +6,16 @@ import type {
   CoverageRow,
   DocumentSummary,
   EnvironmentMappingInput,
+  ExceptionDecisionInput,
+  ExceptionRequestInput,
   EnvironmentName,
   PlatformService,
+  PolicyException,
+  PolicyFinding,
+  PolicyFindingFilters,
+  PolicyRunStatus,
   PlatformServiceInput,
+  ProjectPolicy,
   SbomComponent,
   SbomFormat,
   SbomPageResult,
@@ -143,5 +150,62 @@ export const sbomApi = {
 
   deleteCollectorComponent: async (id: string): Promise<void> => {
     await api.delete(`/sbom/collector-components/${id}`);
+  },
+
+  getPolicyFindings: async (filters: PolicyFindingFilters = {}): Promise<PolicyFinding[]> => {
+    const response = await api.get<PolicyFinding[]>('/sbom/policy/findings', {
+      params: filters,
+    });
+    return response.data;
+  },
+
+  getPolicyStatus: async (): Promise<PolicyRunStatus> => {
+    const response = await api.get<PolicyRunStatus>('/sbom/policy/status');
+    return response.data;
+  },
+
+  getProjectPolicy: async (projectId: string): Promise<ProjectPolicy> => {
+    const response = await api.get<ProjectPolicy>(`/sbom/projects/${projectId}/policy`);
+    return response.data;
+  },
+
+  getPolicyExceptions: async (active?: boolean): Promise<PolicyException[]> => {
+    const response = await api.get<PolicyException[]>('/sbom/policy/exceptions', {
+      params: active === undefined ? {} : { active },
+    });
+    return response.data;
+  },
+
+  requestPolicyException: async (
+    projectId: string,
+    body: ExceptionRequestInput,
+  ): Promise<PolicyException> => {
+    const response = await api.post<PolicyException>(
+      `/sbom/projects/${projectId}/policy/exceptions`,
+      body,
+    );
+    return response.data;
+  },
+
+  approvePolicyException: async (
+    id: string,
+    body: ExceptionDecisionInput,
+  ): Promise<PolicyException> => {
+    const response = await api.post<PolicyException>(
+      `/sbom/policy/exceptions/${id}/approve`,
+      body,
+    );
+    return response.data;
+  },
+
+  rejectPolicyException: async (
+    id: string,
+    body: ExceptionDecisionInput,
+  ): Promise<PolicyException> => {
+    const response = await api.post<PolicyException>(
+      `/sbom/policy/exceptions/${id}/reject`,
+      body,
+    );
+    return response.data;
   },
 };

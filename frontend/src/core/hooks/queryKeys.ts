@@ -301,6 +301,13 @@ export const queryKeys = {
     environments: (projectId: string) => ['sbom', 'environments', projectId] as const,
     collectorComponents: (projectId: string) =>
       ['sbom', 'collector-components', projectId] as const,
+    policyFindings: (filters: Record<string, unknown>) =>
+      ['sbom', 'policy', 'findings', filters] as const,
+    policyStatus: () => ['sbom', 'policy', 'status'] as const,
+    projectPolicy: (projectId: string) => ['sbom', 'policy', 'project', projectId] as const,
+    policyExceptions: (active: boolean | undefined) =>
+      ['sbom', 'policy', 'exceptions', active] as const,
+    policyAll: () => ['sbom', 'policy'] as const,
   },
   devstack: {
     all: ['devstack'] as const,

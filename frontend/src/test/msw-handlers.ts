@@ -938,6 +938,11 @@ export const handlers = [
     HttpResponse.json({ items: [], total: 0, truncated: false }),
   ),
   http.get(`${BASE}/sbom/coverage`, () => HttpResponse.json([])),
+  http.get(`${BASE}/sbom/policy/findings`, () => HttpResponse.json([])),
+  http.get(`${BASE}/sbom/policy/status`, () =>
+    HttpResponse.json({ last_run_at: null, failed: [] }),
+  ),
+  http.get(`${BASE}/sbom/policy/exceptions`, () => HttpResponse.json([])),
   http.get(`${BASE}/sbom/projects/:id/platform`, () => HttpResponse.json([])),
   http.post('http://localhost:8000/api/auth/logout', () => {
     return HttpResponse.json({ message: 'Logged out successfully' });

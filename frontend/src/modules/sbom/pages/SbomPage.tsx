@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 const TABS = [
   { to: '/sbom', label: 'Search', end: true },
   { to: '/sbom/coverage', label: 'Coverage', end: false },
+  { to: '/sbom/policy', label: 'Policy', end: false },
 ];
 
 export default function SbomPage(): JSX.Element {

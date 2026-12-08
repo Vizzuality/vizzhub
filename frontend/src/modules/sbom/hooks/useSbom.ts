@@ -10,8 +10,15 @@ import type {
   DocumentSummary,
   EnvironmentMappingInput,
   EnvironmentName,
+  ExceptionDecisionInput,
+  ExceptionRequestInput,
   PlatformService,
   PlatformServiceInput,
+  PolicyException,
+  PolicyFinding,
+  PolicyFindingFilters,
+  PolicyRunStatus,
+  ProjectPolicy,
   SbomComponent,
   SbomPageResult,
   SearchResult,
@@ -173,5 +180,98 @@ export function useDeleteCollectorComponent(
     mutationFn: (id: string) => sbomApi.deleteCollectorComponent(id),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.sbom.collectorComponents(projectId) }),
+  });
+}
+
+export function usePolicyFindings(
+  filters: PolicyFindingFilters,
+): UseQueryResult<PolicyFinding[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyFindings(filters as Record<string, unknown>),
+    queryFn: () => sbomApi.getPolicyFindings(filters),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function usePolicyStatus(): UseQueryResult<PolicyRunStatus> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyStatus(),
+    queryFn: () => sbomApi.getPolicyStatus(),
+  });
+}
+
+export function useProjectPolicy(projectId: string): UseQueryResult<ProjectPolicy> {
+  return useQuery({
+    queryKey: queryKeys.sbom.projectPolicy(projectId),
+    queryFn: () => sbomApi.getProjectPolicy(projectId),
+    enabled: !!projectId,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function usePolicyExceptions(active?: boolean): UseQueryResult<PolicyException[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyExceptions(active),
+    queryFn: () => sbomApi.getPolicyExceptions(active),
+    placeholderData: keepPreviousData,
+  });
+}
+
+function useInvalidatePolicy(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.sbom.policyAll() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.sbom.coverage() }),
+    ]);
+  };
+}
+
+interface RequestExceptionVariables {
+  projectId: string;
+  body: ExceptionRequestInput;
+}
+
+export function useRequestPolicyException(): UseMutationResult<
+  PolicyException,
+  Error,
+  RequestExceptionVariables
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ projectId, body }: RequestExceptionVariables) =>
+      sbomApi.requestPolicyException(projectId, body),
+    onSuccess: invalidate,
+  });
+}
+
+interface DecideExceptionVariables {
+  id: string;
+  body: ExceptionDecisionInput;
+}
+
+export function useApprovePolicyException(): UseMutationResult<
+  PolicyException,
+  Error,
+  DecideExceptionVariables
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ id, body }: DecideExceptionVariables) =>
+      sbomApi.approvePolicyException(id, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRejectPolicyException(): UseMutationResult<
+  PolicyException,
+  Error,
+  DecideExceptionVariables
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ id, body }: DecideExceptionVariables) =>
+      sbomApi.rejectPolicyException(id, body),
+    onSuccess: invalidate,
   });
 }

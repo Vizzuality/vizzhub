@@ -77,6 +77,7 @@ export default function SbomCoverage(): JSX.Element {
               <th className="px-3 py-2 font-medium">Status</th>
               <th className="px-3 py-2 font-medium">Fidelity</th>
               <th className="px-3 py-2 font-medium">Staging</th>
+              <th className="px-3 py-2 font-medium">Open findings</th>
             </tr>
           </thead>
           <tbody>
@@ -124,12 +125,24 @@ export default function SbomCoverage(): JSX.Element {
                       </span>
                     )}
                   </td>
+                  <td className="px-3 py-2 font-mono tabular-nums">
+                    {row.open_findings > 0 ? (
+                      <Link
+                        to={`/sbom/policy?project_id=${row.project_id}`}
+                        className="underline-offset-2 hover:underline"
+                      >
+                        {row.open_findings}
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">0</span>
+                    )}
+                  </td>
                 </tr>
               );
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">
                   No live projects in scope
                 </td>
               </tr>

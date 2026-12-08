@@ -51,6 +51,7 @@ import ProjectSbom from './modules/sbom/pages/ProjectSbom';
 import SbomPage from './modules/sbom/pages/SbomPage';
 import SbomSearch from './modules/sbom/pages/SbomSearch';
 import SbomCoverage from './modules/sbom/pages/SbomCoverage';
+import SbomPolicy from './modules/sbom/pages/SbomPolicy';
 import DevstackCatalog from './modules/devstack/pages/Catalog';
 import EntryDetail from './modules/devstack/pages/EntryDetail';
 import IsoDocs from './modules/iso-docs/pages/IsoDocs';
@@ -227,6 +228,7 @@ function AppRoutes(): JSX.Element {
           <Route path="/sbom" element={<SbomPage />}>
             <Route index element={<SbomSearch />} />
             <Route path="coverage" element={<SbomCoverage />} />
+            <Route path="policy" element={<SbomPolicy />} />
           </Route>
           <Route path="/iso/docs" element={<IsoDocs />} />
           <Route path="*" element={<NotFound />} />
@@ -312,6 +314,7 @@ function AppRoutes(): JSX.Element {
             <Route path="/sbom" element={<SbomPage />}>
               <Route index element={<SbomSearch />} />
               <Route path="coverage" element={<SbomCoverage />} />
+              <Route path="policy" element={<SbomPolicy />} />
             </Route>
           </Route>
           <Route

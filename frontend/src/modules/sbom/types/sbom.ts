@@ -86,6 +86,7 @@ export interface CoverageRow {
   staging_last_deploy_at: string | null;
   staging_last_sbom_at: string | null;
   fidelity: Fidelity | null;
+  open_findings: number;
 }
 
 export interface PlatformService {
@@ -139,4 +140,93 @@ export interface CollectorComponentInput {
   dockerfile: string;
   target: string | null;
   source: CollectorSource;
+}
+
+export type PolicyStatus = 'upcoming' | 'open' | 'overdue' | 'excepted' | 'resolved';
+export type PolicyRule =
+  | 'prohibited_library'
+  | 'openssl_1'
+  | 'unsupported_runtime'
+  | 'unsupported_base_system';
+export type PolicySource = 'deployed' | 'repository';
+export type PolicyExceptionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PolicyFinding {
+  id: string;
+  project_id: string;
+  project_name: string;
+  rule: PolicyRule;
+  subject: string;
+  detected_version: string | null;
+  locations: unknown[];
+  source: PolicySource;
+  status: PolicyStatus;
+  first_detected_at: string;
+  deadline_at: string;
+  days_left: number | null;
+  exception_id: string | null;
+}
+
+export interface PolicyException {
+  id: string;
+  project_id: string;
+  project_name: string;
+  rule: PolicyRule;
+  subject: string;
+  reason: string;
+  compensating_measures: string;
+  requested_by_id: string | null;
+  requested_by_name: string | null;
+  requested_at: string;
+  status: PolicyExceptionStatus;
+  decided_by_id: string | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  expires_at: string | null;
+  active: boolean;
+}
+
+export interface PolicyUndetermined {
+  subject: string;
+  looked_at: string[];
+}
+
+export interface PolicyProjectStatus {
+  project_id: string;
+  project_name: string;
+  last_run_at: string | null;
+  ok: boolean;
+  error: string | null;
+  undetermined: PolicyUndetermined[];
+}
+
+export interface PolicyRunStatus {
+  last_run_at: string | null;
+  failed: PolicyProjectStatus[];
+}
+
+export interface ProjectPolicy {
+  findings: PolicyFinding[];
+  exceptions: PolicyException[];
+  status: PolicyProjectStatus | null;
+}
+
+export interface PolicyFindingFilters {
+  status?: PolicyStatus;
+  rule?: PolicyRule;
+  source?: PolicySource;
+  project_id?: string;
+}
+
+export interface ExceptionRequestInput {
+  rule: PolicyRule;
+  subject: string;
+  reason: string;
+  compensating_measures: string;
+}
+
+export interface ExceptionDecisionInput {
+  note: string | null;
+  expires_at: string | null;
 }
