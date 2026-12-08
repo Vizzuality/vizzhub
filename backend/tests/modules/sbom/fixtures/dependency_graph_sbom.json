@@ -1,0 +1,51 @@
+{
+  "sbom": {
+    "spdxVersion": "SPDX-2.3",
+    "dataLicense": "CC0-1.0",
+    "SPDXID": "SPDXRef-DOCUMENT",
+    "name": "com.github.acme/shop",
+    "packages": [
+      {
+        "SPDXID": "SPDXRef-github-acme-shop-main",
+        "name": "com.github.acme/shop",
+        "versionInfo": "main"
+      },
+      {
+        "SPDXID": "SPDXRef-npm-crypto-js-4.2.0",
+        "name": "npm:crypto-js",
+        "versionInfo": "4.2.0",
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceType": "purl",
+            "referenceLocator": "pkg:npm/crypto-js@4.2.0"
+          }
+        ]
+      },
+      {
+        "SPDXID": "SPDXRef-pip-pyjwt-2.15.1",
+        "name": "pip:pyjwt",
+        "versionInfo": "2.15.1",
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceType": "purl",
+            "referenceLocator": "pkg:pypi/pyjwt@2.15.1"
+          }
+        ]
+      },
+      {
+        "SPDXID": "SPDXRef-actions-checkout-4",
+        "name": "actions:actions/checkout",
+        "versionInfo": "4",
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceType": "purl",
+            "referenceLocator": "pkg:githubactions/actions/checkout@4"
+          }
+        ]
+      }
+    ]
+  }
+}
