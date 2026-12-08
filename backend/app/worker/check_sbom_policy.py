@@ -33,6 +33,7 @@ JOB_NAME = "check_sbom_policy"
 ALERT_NAME = "sbom_policy_finding"
 HUB_BASE_URL = "https://hub.vizzuality.com"
 GITHUB_API = "https://api.github.com"
+GITHUB_TIMEOUT_SECONDS = 30.0
 FALLBACK_TEMPLATE = ":lock: *{project_name}* · SBOM policy: {summary} <{policy_url}|Details>"
 DEADLINE_STATES = frozenset({"upcoming", "open"})
 
@@ -153,6 +154,8 @@ async def _send(
         error_message=None if ok else response.get("error"),
         metadata={"finding_ids": [str(c.finding_id) for c in changes]},
     )
+    # One commit per send: a later failure must not roll back the record of a sent message.
+    await db.commit()
     if ok:
         logger.info(
             "sbom_policy_notified",
@@ -161,7 +164,12 @@ async def _send(
             changes=len(changes),
         )
     else:
-        logger.error("alert_send_failed", alert_type=ALERT_NAME, error=response.get("error"))
+        logger.error(
+            "alert_send_failed",
+            alert_type=ALERT_NAME,
+            project_id=str(project.id),
+            error=response.get("error"),
+        )
     return ok
 
 
@@ -175,23 +183,25 @@ async def _notify(
     if not notifiable:
         return 0
     alert = await _enabled_alert(db)
-    if alert is None or await AlertService.is_silenced(db, project.id, alert.id):
+    if alert is None:
         return 0
     bot_token = await get_slack_bot_token(db)
+    if not bot_token:
+        return 0
     leadership = await get_slack_leadership_channel(db)
     channel = project.slack_channel_id or leadership
-    if not bot_token or not channel:
-        return 0
 
-    deliveries = [(channel, notifiable)]
+    deliveries: list[tuple[str, list[StateChange]]] = []
+    # A project silence mutes its own channel only; overdue escalations always reach leadership.
+    if channel and not await AlertService.is_silenced(db, project.id, alert.id):
+        deliveries.append((channel, notifiable))
     overdue = [c for c in notifiable if c.new_state == STATE_OVERDUE]
-    if overdue and leadership and leadership != channel:
+    if overdue and leadership and leadership not in {ch for ch, _ in deliveries}:
         deliveries.append((leadership, overdue))
     sent = 0
     for channel_id, batch in deliveries:
         if await _send(db, alert.id, bot_token, channel_id, project, batch):
             sent += 1
-    await db.commit()
     return sent
 
 
@@ -208,7 +218,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
         now = datetime.now(UTC)
         projects = await _live_projects(db)
         checked = failed = changes = alerts_sent = 0
-        async with httpx.AsyncClient(base_url=GITHUB_API) as client:
+        async with httpx.AsyncClient(base_url=GITHUB_API, timeout=GITHUB_TIMEOUT_SECONDS) as client:
             for project in projects:
                 try:
                     outcome = await _check_project(db, client, token, project, now)

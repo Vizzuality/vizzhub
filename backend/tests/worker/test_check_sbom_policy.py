@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB, ProjectStatus
-from app.modules.notifications.public import AlertDefinitionDB, MessageTemplateDB
+from app.modules.notifications.public import AlertDefinitionDB, AlertSilenceDB, MessageTemplateDB
 from app.modules.sbom.models.policy import (
     SbomPolicyExceptionDB,
     SbomPolicyFindingDB,
@@ -293,6 +293,95 @@ async def test_job_ignores_projects_out_of_scope_or_without_repo(
 
     assert result["projects_checked"] == 0
     assert await _findings(db_session) == []
+
+
+def _open_finding(
+    project: ProjectDB, subject: str, now: datetime, deadline: datetime
+) -> SbomPolicyFindingDB:
+    return SbomPolicyFindingDB(
+        project_id=project.id,
+        rule=RULE_PROHIBITED,
+        subject=subject,
+        detected_version="2.6.1",
+        locations=["uv.lock"],
+        source="repository",
+        status="open",
+        first_detected_at=now - timedelta(days=31),
+        effective_at=now - timedelta(days=31),
+        deadline_at=deadline,
+        last_seen_at=now - timedelta(days=1),
+        notified_state="open",
+    )
+
+
+@pytest.mark.asyncio
+async def test_job_silence_mutes_project_channel_but_not_overdue_escalation(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    db_session.add(_open_finding(live_project, "pycrypto", now, now - timedelta(days=1)))
+    await db_session.commit()
+    _patch_tokens(monkeypatch)
+    _patch_repository(monkeypatch, [CRYPTO_JS, PYCRYPTO])
+    sent = _patch_slack(monkeypatch)
+    alert = await _alert(db_session)
+    db_session.add(AlertSilenceDB(project_id=live_project.id, alert_definition_id=alert.id))
+    await db_session.commit()
+
+    await job.check_sbom_policy({"db": db_session})
+
+    url = f"https://hub.vizzuality.com/projects/{live_project.id}/sbom"
+    assert sent == [("CLEAD", f"policy|pycrypto 2.6.1: overdue|{url}")]
+
+
+@pytest.mark.asyncio
+async def test_job_unexpected_error_on_one_project_keeps_going(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    last_seen = now - timedelta(days=1)
+    db_session.add(_open_finding(live_project, "pycrypto", now, now + timedelta(days=5)))
+    other = ProjectDB(
+        name="zeta", code="POL6", status=ProjectStatus.LIVE.value, github_repo="acme/other"
+    )
+    db_session.add(other)
+    await db_session.commit()
+    # Read ids now: the job's rollback expires every loaded row.
+    failing_id, other_id = live_project.id, other.id
+    _patch_tokens(monkeypatch)
+    _patch_slack(monkeypatch)
+    real_deployed = job.deployed_observations
+
+    async def deployed(db: AsyncSession, project_id: Any) -> list[Observation]:
+        if project_id == failing_id:
+            raise RuntimeError("boom")
+        return await real_deployed(db, project_id)
+
+    async def repository(
+        client: httpx.AsyncClient, token: str, repo: str
+    ) -> tuple[list[Observation], list[dict[str, Any]]]:
+        return [CRYPTO_JS], []
+
+    monkeypatch.setattr(job, "deployed_observations", deployed)
+    monkeypatch.setattr(job, "repository_observations", repository)
+
+    result = await job.check_sbom_policy({"db": db_session})
+
+    assert result["status"] == "completed"
+    assert result["projects_checked"] == 1
+    assert result["projects_failed"] == 1
+    findings = {(f.project_id, f.subject): f for f in await _findings(db_session)}
+    untouched = findings[(failing_id, "pycrypto")]
+    assert (untouched.status, untouched.last_seen_at) == ("open", last_seen)
+    assert (failing_id, "crypto-js") not in findings
+    assert findings[(other_id, "crypto-js")].status == "open"
+    statuses = {
+        s.project_id: s
+        for s in (await db_session.execute(select(SbomPolicyProjectStatusDB))).scalars()
+    }
+    assert statuses[failing_id].ok is False
+    assert statuses[failing_id].error == "internal error"
+    assert statuses[other_id].ok is True
 
 
 def test_job_does_not_import_dependabot_modules() -> None:
