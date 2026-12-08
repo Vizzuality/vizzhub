@@ -4,6 +4,11 @@ from app.modules.sbom.models.deploy_event import SbomDeployEventDB
 from app.modules.sbom.models.document import SbomDocumentDB, SbomDocumentProjectDB
 from app.modules.sbom.models.environment_name import SbomEnvironmentNameDB
 from app.modules.sbom.models.platform_service import SbomPlatformServiceDB
+from app.modules.sbom.models.policy import (
+    SbomPolicyExceptionDB,
+    SbomPolicyFindingDB,
+    SbomPolicyProjectStatusDB,
+)
 from app.modules.sbom.models.repository import SbomRepositoryDB
 
 __all__ = [
@@ -14,5 +19,8 @@ __all__ = [
     "SbomDocumentProjectDB",
     "SbomEnvironmentNameDB",
     "SbomPlatformServiceDB",
+    "SbomPolicyExceptionDB",
+    "SbomPolicyFindingDB",
+    "SbomPolicyProjectStatusDB",
     "SbomRepositoryDB",
 ]
