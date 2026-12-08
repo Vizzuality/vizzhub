@@ -152,7 +152,7 @@ async def open_findings_by_project(db: AsyncSession, now: datetime) -> Counter[U
     """Open findings per project without an active exception, overdue included."""
     exceptions = await active_exceptions(db, now)
     rows = await db.execute(
-        select(SbomPolicyFindingDB).where(SbomPolicyFindingDB.status == STATUS_OPEN)
+        select(SbomPolicyFindingDB).where(SbomPolicyFindingDB.status != STATUS_RESOLVED)
     )
     return Counter(
         finding.project_id

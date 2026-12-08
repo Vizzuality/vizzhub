@@ -22,12 +22,23 @@ GRAPH_LOCATION = "dependency graph"
 NODE_FILES = (".nvmrc", ".node-version", "package.json")
 PYTHON_FILES = (".python-version", "pyproject.toml", "runtime.txt")
 BLOCKING_STATUSES = frozenset({401, 403, 404})
+RATE_LIMIT_STATUSES = frozenset({403, 429})
 
 
 class RepositoryCheckError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class RepositoryRateLimitedError(RepositoryCheckError):
+    """GitHub refused the request for rate limiting; every later request would fail too."""
+
+
+def _is_rate_limited(response: httpx.Response) -> bool:
+    return response.status_code in RATE_LIMIT_STATUSES and (
+        response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
+    )
 
 
 async def _get(
@@ -43,6 +54,9 @@ async def _get(
     except httpx.HTTPError as exc:
         logger.warning("policy_repository_request_failed", what=what, error=type(exc).__name__)
         raise RepositoryCheckError(f"{what} unavailable (request failed)") from exc
+    if _is_rate_limited(response):
+        logger.warning("policy_repository_rate_limited", what=what, status=response.status_code)
+        raise RepositoryRateLimitedError(f"{what} unavailable (rate limited)")
     if response.status_code != 200:
         logger.warning("policy_repository_request_rejected", what=what, status=response.status_code)
         raise RepositoryCheckError(f"{what} unavailable ({response.status_code})")
@@ -121,19 +135,21 @@ async def repository_observations(
     dockerfiles = [p for p in paths if _is_dockerfile(p)][:MAX_DOCKERFILES]
 
     base_looked: list[str] = []
-    base_found = False
+    base_found = node_found = python_found = False
     for path in dockerfiles:
         content = await _read(client, token, repo, branch, path)
         image = final_base_image(content)
         hits = image_subjects(image) if image else []
         base_looked.append(path)
-        base_found = base_found or any(h.component in BASE_SYSTEMS for h in hits)
+        components = {h.component for h in hits}
+        base_found = base_found or bool(components & BASE_SYSTEMS)
+        node_found = node_found or "node" in components
+        python_found = python_found or "python" in components
         observations.extend(_runtime(h.component, h.version, path) for h in hits)
 
     directories = sorted({""} | {posixpath.dirname(p) for p in dockerfiles})
     node_looked: list[str] = []
     python_looked: list[str] = []
-    node_found = python_found = False
     for directory in directories:
         files = {
             name: posixpath.join(directory, name)

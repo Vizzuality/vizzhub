@@ -16,7 +16,11 @@ from app.modules.sbom.models import (
     SbomRepositoryDB,
 )
 from app.modules.sbom.policy.deployed_source import deployed_observations
-from app.modules.sbom.policy.github_source import RepositoryCheckError, repository_observations
+from app.modules.sbom.policy.github_source import (
+    RepositoryCheckError,
+    RepositoryRateLimitedError,
+    repository_observations,
+)
 
 GRAPH = json.loads((Path(__file__).parent / "fixtures" / "dependency_graph_sbom.json").read_text())
 REPO = "acme/shop"
@@ -26,6 +30,7 @@ REPO_ID = 7700
 def _github(
     files: dict[str, str],
     graph_status: int = 200,
+    graph_headers: dict[str, str] | None = None,
     repo_status: int = 200,
     file_status: int = 200,
     truncated: bool = False,
@@ -38,7 +43,7 @@ def _github(
         path = request.url.path
         assert request.headers["Authorization"] == "Bearer tok"
         if path == f"/repos/{REPO}/dependency-graph/sbom":
-            return httpx.Response(graph_status, json=GRAPH)
+            return httpx.Response(graph_status, json=GRAPH, headers=graph_headers)
         if path == f"/repos/{REPO}":
             return httpx.Response(repo_status, json=repo_body or {"default_branch": "main"})
         if path == f"/repos/{REPO}/git/trees/main":
@@ -161,6 +166,49 @@ async def test_package_json_without_engines_is_undetermined_node() -> None:
     client = _github({"package.json": '{"name": "shop"}'})
     _, undetermined = await repository_observations(client, "tok", REPO)
     assert undetermined == [{"subject": "node", "looked_at": ["package.json"]}]
+
+
+@pytest.mark.asyncio
+async def test_runtimes_pinned_by_the_dockerfile_are_not_undetermined() -> None:
+    client = _github(
+        {
+            "Dockerfile": "FROM python:3.12-slim-bookworm\n",
+            "pyproject.toml": "[project]\nname='x'\n",
+            "web/Dockerfile": "FROM node:22-alpine3.21\n",
+            "package.json": '{"name": "shop"}',
+        }
+    )
+    observations, undetermined = await repository_observations(client, "tok", REPO)
+    keys = _keys(observations)
+    assert ("runtime", "python", "3.12", "Dockerfile") in keys
+    assert ("runtime", "node", "22", "web/Dockerfile") in keys
+    assert undetermined == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [
+        (403, {"x-ratelimit-remaining": "0"}),
+        (429, {"x-ratelimit-remaining": "0"}),
+        (429, {"retry-after": "60"}),
+        (403, {"retry-after": "60"}),
+    ],
+)
+async def test_rate_limit_raises_rate_limited_error(status: int, headers: dict[str, str]) -> None:
+    client = _github({}, graph_status=status, graph_headers=headers)
+    with pytest.raises(RepositoryRateLimitedError) as exc:
+        await repository_observations(client, "tok", REPO)
+    assert "rate limited" in exc.value.reason
+
+
+@pytest.mark.asyncio
+async def test_plain_403_is_not_rate_limited() -> None:
+    client = _github({}, graph_status=403, graph_headers={"x-ratelimit-remaining": "4999"})
+    with pytest.raises(RepositoryCheckError) as exc:
+        await repository_observations(client, "tok", REPO)
+    assert not isinstance(exc.value, RepositoryRateLimitedError)
+    assert "403" in exc.value.reason
 
 
 async def _document(

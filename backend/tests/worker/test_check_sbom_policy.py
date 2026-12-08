@@ -8,6 +8,8 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
+import structlog
+import structlog.testing
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,8 +20,8 @@ from app.modules.sbom.models.policy import (
     SbomPolicyFindingDB,
     SbomPolicyProjectStatusDB,
 )
-from app.modules.sbom.policy.evaluate import RULE_PROHIBITED, Observation
-from app.modules.sbom.policy.github_source import RepositoryCheckError
+from app.modules.sbom.policy.evaluate import RULE_PROHIBITED, RULE_RUNTIME, Observation
+from app.modules.sbom.policy.github_source import RepositoryCheckError, RepositoryRateLimitedError
 from app.worker import check_sbom_policy as job
 
 CRYPTO_JS = Observation("package", "npm", "crypto-js", "4.2.0", "package-lock.json", "repository")
@@ -430,6 +432,163 @@ async def test_job_unexpected_error_on_one_project_keeps_going(
     assert statuses[failing_id].ok is False
     assert statuses[failing_id].error == "internal error"
     assert statuses[other_id].ok is True
+
+
+@pytest.mark.asyncio
+async def test_failed_check_still_advances_time_based_states(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    db_session.add(_open_finding(live_project, "pycrypto", now, now - timedelta(days=1)))
+    db_session.add(
+        SbomPolicyFindingDB(
+            project_id=live_project.id,
+            rule=RULE_RUNTIME,
+            subject="node",
+            detected_version="20",
+            locations=["Dockerfile"],
+            source="repository",
+            status="upcoming",
+            first_detected_at=now - timedelta(days=40),
+            effective_at=now - timedelta(days=2),
+            deadline_at=now + timedelta(days=88),
+            last_seen_at=now - timedelta(days=3),
+            notified_state="upcoming",
+        )
+    )
+    await db_session.commit()
+    _patch_tokens(monkeypatch)
+    _patch_repository(monkeypatch, error="dependency graph unavailable (500)")
+    sent = _patch_slack(monkeypatch)
+    await _alert(db_session)
+
+    result = await job.check_sbom_policy({"db": db_session})
+
+    assert result["projects_failed"] == 1
+    assert result["changes"] == 2
+    url = f"https://hub.vizzuality.com/projects/{live_project.id}/sbom"
+    deadline = (now + timedelta(days=88)).date().isoformat()
+    full = f"policy|node 20: open, deadline {deadline}; pycrypto 2.6.1: overdue|{url}"
+    assert sent == [("CPROJ", full), ("CLEAD", f"policy|pycrypto 2.6.1: overdue|{url}")]
+    findings = {f.subject: f for f in await _findings(db_session)}
+    # A failed check resolves nothing and rewrites no stored status.
+    assert {s: (f.status, f.resolved_at) for s, f in findings.items()} == {
+        "pycrypto": ("open", None),
+        "node": ("upcoming", None),
+    }
+    assert {s: f.notified_state for s, f in findings.items()} == {
+        "pycrypto": "overdue",
+        "node": "open",
+    }
+
+    sent.clear()
+    await job.check_sbom_policy({"db": db_session})
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_unexpected_failure_still_notifies_overdue(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    db_session.add(_open_finding(live_project, "pycrypto", now, now - timedelta(days=1)))
+    await db_session.commit()
+    _patch_tokens(monkeypatch)
+    _patch_repository(monkeypatch, [])
+    sent = _patch_slack(monkeypatch)
+    await _alert(db_session)
+
+    async def deployed(db: AsyncSession, project_id: Any) -> list[Observation]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(job, "deployed_observations", deployed)
+
+    result = await job.check_sbom_policy({"db": db_session})
+
+    assert result["projects_failed"] == 1
+    assert [channel for channel, _ in sent] == ["CPROJ", "CLEAD"]
+    [finding] = await _findings(db_session)
+    assert (finding.status, finding.notified_state) == ("open", "overdue")
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_stops_checking_the_remaining_projects(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    later = ProjectDB(
+        name="zeta", code="POL7", status=ProjectStatus.LIVE.value, github_repo="acme/other"
+    )
+    db_session.add(later)
+    await db_session.flush()
+    previous = now - timedelta(days=1)
+    db_session.add(
+        SbomPolicyProjectStatusDB(
+            project_id=later.id, last_run_at=previous, ok=True, error=None, undetermined=[]
+        )
+    )
+    db_session.add(_open_finding(later, "pycrypto", now, now + timedelta(days=5)))
+    await db_session.commit()
+    later_id = later.id
+    _patch_tokens(monkeypatch)
+    _patch_slack(monkeypatch)
+    calls: list[str] = []
+
+    async def repository(
+        client: httpx.AsyncClient, token: str, repo: str
+    ) -> tuple[list[Observation], list[dict[str, Any]]]:
+        calls.append(repo)
+        raise RepositoryRateLimitedError("dependency graph unavailable (rate limited)")
+
+    monkeypatch.setattr(job, "repository_observations", repository)
+
+    with structlog.testing.capture_logs() as logs:
+        result = await job.check_sbom_policy({"db": db_session})
+
+    assert result["status"] == "completed"
+    assert calls == ["acme/widget"]
+    assert (result["projects_failed"], result["projects_skipped"]) == (1, 1)
+    statuses = {
+        s.project_id: s
+        for s in (await db_session.execute(select(SbomPolicyProjectStatusDB))).scalars()
+    }
+    assert "rate limited" in (statuses[live_project.id].error or "")
+    assert (statuses[later_id].ok, statuses[later_id].last_run_at) == (True, previous)
+    [finding] = await _findings(db_session)
+    assert finding.status == "open"
+    [event] = [e for e in logs if e["event"] == "sbom_policy_rate_limited"]
+    assert event["skipped"] == 1
+
+
+@pytest.mark.asyncio
+async def test_undetermined_subjects_covered_by_production_sbom_are_dropped(
+    db_session: AsyncSession, live_project: ProjectDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_tokens(monkeypatch)
+    _patch_slack(monkeypatch)
+
+    async def deployed(db: AsyncSession, project_id: Any) -> list[Observation]:
+        return [
+            Observation("runtime", "node", "node", "22.1.0", "web", "deployed"),
+            Observation("runtime", "debian", "debian", "12.8", "web", "deployed"),
+        ]
+
+    async def repository(
+        client: httpx.AsyncClient, token: str, repo: str
+    ) -> tuple[list[Observation], list[dict[str, Any]]]:
+        return [], [
+            {"subject": "base system", "looked_at": ["Dockerfile"]},
+            {"subject": "node", "looked_at": ["package.json"]},
+            {"subject": "python", "looked_at": ["pyproject.toml"]},
+        ]
+
+    monkeypatch.setattr(job, "deployed_observations", deployed)
+    monkeypatch.setattr(job, "repository_observations", repository)
+
+    await job.check_sbom_policy({"db": db_session})
+
+    status = (await db_session.execute(select(SbomPolicyProjectStatusDB))).scalar_one()
+    assert status.undetermined == [{"subject": "python", "looked_at": ["pyproject.toml"]}]
 
 
 def test_job_does_not_import_dependabot_modules() -> None:

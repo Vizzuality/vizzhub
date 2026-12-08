@@ -58,20 +58,53 @@ def _observe(finding: SbomPolicyFindingDB, violation: Violation, now: datetime) 
     finding.last_seen_at = now
 
 
+async def _project_findings(db: AsyncSession, project_id: UUID) -> list[SbomPolicyFindingDB]:
+    rows = await db.execute(
+        select(SbomPolicyFindingDB).where(SbomPolicyFindingDB.project_id == project_id)
+    )
+    return list(rows.scalars())
+
+
+async def advance_notification_states(
+    db: AsyncSession, project_id: UUID, now: datetime
+) -> list[StateChange]:
+    """Return the project's unnotified transitions and mark them as notified.
+
+    Needs no check of the repository: time alone moves a finding from upcoming to open
+    and to overdue, and an exception to its expiry, so a project whose check failed
+    still advances. An active exception is a state of its own ("excepted").
+    """
+    findings = await _project_findings(db, project_id)
+    exceptions = await active_exceptions(db, now, project_id)
+    changes: list[StateChange] = []
+    for finding in sorted(findings, key=lambda f: (f.subject, f.rule)):
+        exception = exceptions.get((project_id, finding.rule, finding.subject))
+        state = effective_status(finding, exception, now)
+        if state == finding.notified_state:
+            continue
+        finding.notified_state = state
+        changes.append(
+            StateChange(
+                finding_id=finding.id,
+                rule=finding.rule,
+                subject=finding.subject,
+                detected_version=finding.detected_version,
+                new_state=state,
+                deadline_at=finding.deadline_at,
+            )
+        )
+    await db.flush()
+    return changes
+
+
 async def reconcile_project(
     db: AsyncSession, project_id: UUID, violations: list[Violation], now: datetime
 ) -> list[StateChange]:
     """Upsert findings from this run's violations and return the unnotified transitions.
 
-    Every returned change is marked as notified. An active exception is a state of its
-    own ("excepted"), so its expiry is a later transition the job notifies.
+    Only a successful check reconciles: findings absent from ``violations`` resolve.
     """
-    rows = (
-        await db.execute(
-            select(SbomPolicyFindingDB).where(SbomPolicyFindingDB.project_id == project_id)
-        )
-    ).scalars()
-    findings = {(f.rule, f.subject): f for f in rows}
+    findings = {(f.rule, f.subject): f for f in await _project_findings(db, project_id)}
 
     seen: set[tuple[str, str]] = set()
     for violation in violations:
@@ -98,27 +131,7 @@ async def reconcile_project(
             finding.resolved_at = now
 
     await db.flush()
-
-    exceptions = await active_exceptions(db, now, project_id)
-    changes: list[StateChange] = []
-    for finding in sorted(findings.values(), key=lambda f: (f.subject, f.rule)):
-        exception = exceptions.get((project_id, finding.rule, finding.subject))
-        state = effective_status(finding, exception, now)
-        if state == finding.notified_state:
-            continue
-        finding.notified_state = state
-        changes.append(
-            StateChange(
-                finding_id=finding.id,
-                rule=finding.rule,
-                subject=finding.subject,
-                detected_version=finding.detected_version,
-                new_state=state,
-                deadline_at=finding.deadline_at,
-            )
-        )
-    await db.flush()
-    return changes
+    return await advance_notification_states(db, project_id, now)
 
 
 async def record_project_status(

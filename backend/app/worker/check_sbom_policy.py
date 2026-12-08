@@ -14,13 +14,18 @@ from app.core.models.project import ProjectDB
 from app.core.services.integration_token_service import IntegrationTokenService
 from app.modules.notifications.public import AlertDefinitionDB, AlertService, SlackService
 from app.modules.sbom.policy.deployed_source import deployed_observations
-from app.modules.sbom.policy.evaluate import evaluate, merge_sources
+from app.modules.sbom.policy.evaluate import BASE_SYSTEMS, Observation, evaluate, merge_sources
 from app.modules.sbom.policy.findings_service import (
     StateChange,
+    advance_notification_states,
     reconcile_project,
     record_project_status,
 )
-from app.modules.sbom.policy.github_source import RepositoryCheckError, repository_observations
+from app.modules.sbom.policy.github_source import (
+    RepositoryCheckError,
+    RepositoryRateLimitedError,
+    repository_observations,
+)
 from app.modules.sbom.policy.status import STATE_EXCEPTED, STATE_OVERDUE
 from app.modules.sbom.scope import sbom_project_scope
 from app.utils.slack import get_slack_bot_token, get_slack_leadership_channel
@@ -35,6 +40,7 @@ GITHUB_API = "https://api.github.com"
 GITHUB_TIMEOUT_SECONDS = 30.0
 FALLBACK_TEMPLATE = ":lock: *{project_name}* · SBOM policy: {summary} <{policy_url}|Details>"
 DEADLINE_STATES = frozenset({"upcoming", "open"})
+BASE_SYSTEM_SUBJECT = "base system"
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,7 @@ class _Project:
 class _Outcome:
     ok: bool
     changes: list[StateChange]
+    rate_limited: bool = False
 
 
 def _describe(change: StateChange) -> str:
@@ -75,6 +82,16 @@ async def _live_projects(db: AsyncSession) -> list[_Project]:
     return [_Project(*row) for row in rows.all()]
 
 
+def _uncovered(
+    undetermined: list[dict[str, Any]], deployed: list[Observation]
+) -> list[dict[str, Any]]:
+    """Drop what the repository could not tell but the production SBOM already shows."""
+    covered = {o.ecosystem_or_component for o in deployed if o.kind == "runtime"}
+    if covered & BASE_SYSTEMS:
+        covered.add(BASE_SYSTEM_SUBJECT)
+    return [entry for entry in undetermined if entry.get("subject") not in covered]
+
+
 async def _check_project(
     db: AsyncSession, client: httpx.AsyncClient, token: str, project: _Project, now: datetime
 ) -> _Outcome:
@@ -85,17 +102,40 @@ async def _check_project(
         await record_project_status(
             db, project.id, ok=False, error=exc.reason, undetermined=[], now=now
         )
+        # A failed check resolves nothing, but deadlines still pass.
+        changes = await advance_notification_states(db, project.id, now)
         await db.commit()
         logger.warning("sbom_policy_check_failed", project_id=str(project.id), reason=exc.reason)
-        return _Outcome(ok=False, changes=[])
+        return _Outcome(
+            ok=False,
+            changes=changes,
+            rate_limited=isinstance(exc, RepositoryRateLimitedError),
+        )
 
     violations = evaluate(merge_sources(deployed, repository), now.astimezone(UTC).date())
     changes = await reconcile_project(db, project.id, violations, now)
     await record_project_status(
-        db, project.id, ok=True, error=None, undetermined=undetermined, now=now
+        db,
+        project.id,
+        ok=True,
+        error=None,
+        undetermined=_uncovered(undetermined, deployed),
+        now=now,
     )
     await db.commit()
     return _Outcome(ok=True, changes=changes)
+
+
+async def _advance_only(db: AsyncSession, project: _Project, now: datetime) -> list[StateChange]:
+    """Notification transitions of a project whose check did not run or did not finish."""
+    try:
+        changes = await advance_notification_states(db, project.id, now)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.exception("sbom_policy_advance_failed", project_id=str(project.id))
+        return []
+    return changes
 
 
 async def _record_unexpected_failure(db: AsyncSession, project: _Project, now: datetime) -> None:
@@ -215,19 +255,32 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
 
         now = datetime.now(UTC)
         projects = await _live_projects(db)
-        checked = failed = changes = alerts_sent = 0
+        checked = failed = skipped = changes = alerts_sent = 0
+        rate_limited = False
         async with httpx.AsyncClient(base_url=GITHUB_API, timeout=GITHUB_TIMEOUT_SECONDS) as client:
-            for project in projects:
-                try:
-                    outcome = await _check_project(db, client, token, project, now)
-                except Exception:
-                    failed += 1
-                    await _record_unexpected_failure(db, project, now)
-                    continue
-                if not outcome.ok:
-                    failed += 1
-                    continue
-                checked += 1
+            for index, project in enumerate(projects):
+                if rate_limited:
+                    # Not checked this run: the status row stays as it was, but time-based
+                    # transitions are still notified.
+                    skipped += 1
+                    outcome = _Outcome(ok=False, changes=await _advance_only(db, project, now))
+                else:
+                    try:
+                        outcome = await _check_project(db, client, token, project, now)
+                    except Exception:
+                        await _record_unexpected_failure(db, project, now)
+                        outcome = _Outcome(ok=False, changes=await _advance_only(db, project, now))
+                    if outcome.ok:
+                        checked += 1
+                    else:
+                        failed += 1
+                    if outcome.rate_limited:
+                        rate_limited = True
+                        logger.warning(
+                            "sbom_policy_rate_limited",
+                            project_id=str(project.id),
+                            skipped=len(projects) - index - 1,
+                        )
                 changes += len(outcome.changes)
                 if not outcome.changes:
                     continue
@@ -246,6 +299,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
             job_name=JOB_NAME,
             projects_checked=checked,
             projects_failed=failed,
+            projects_skipped=skipped,
             changes=changes,
             alerts_sent=alerts_sent,
         )
@@ -254,6 +308,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
             "job_run_id": job_run.id,
             "projects_checked": checked,
             "projects_failed": failed,
+            "projects_skipped": skipped,
             "changes": changes,
             "alerts_sent": alerts_sent,
         }

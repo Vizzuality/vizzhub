@@ -292,8 +292,12 @@ async def test_active_exception_emits_excepted_once_then_overdue_after_expiry(
     assert finding.deadline_at == TODAY_MIDNIGHT + timedelta(days=30)
 
 
-def _stored(status: str, deadline_at: datetime) -> SbomPolicyFindingDB:
-    return SbomPolicyFindingDB(status=status, deadline_at=deadline_at)
+def _stored(
+    status: str, deadline_at: datetime, effective_at: datetime | None = None
+) -> SbomPolicyFindingDB:
+    if effective_at is None:
+        effective_at = NOW + timedelta(days=1) if status == "upcoming" else NOW - timedelta(days=30)
+    return SbomPolicyFindingDB(status=status, deadline_at=deadline_at, effective_at=effective_at)
 
 
 def _waiver(status: str, expires_at: datetime | None) -> SbomPolicyExceptionDB:
@@ -315,6 +319,13 @@ def test_effective_status_derives_overdue_and_excepted() -> None:
     assert effective_status(_stored("resolved", past), _waiver("approved", future), NOW) == (
         "resolved"
     )
+
+
+def test_stored_upcoming_past_its_effective_date_reads_open_or_overdue() -> None:
+    effective = NOW - timedelta(hours=1)
+    far, past = NOW + timedelta(days=89), NOW - timedelta(days=1)
+    assert effective_status(_stored("upcoming", far, effective), None, NOW) == "open"
+    assert effective_status(_stored("upcoming", past, effective), None, NOW) == "overdue"
 
 
 @pytest.mark.asyncio

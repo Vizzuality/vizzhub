@@ -17,7 +17,9 @@ from app.modules.sbom.schemas import (
     ExceptionRequest,
     PolicyException,
     PolicyFinding,
+    PolicyRule,
     PolicyRunStatus,
+    PolicySource,
     PolicyStatus,
     ProjectPolicy,
 )
@@ -53,8 +55,8 @@ async def list_findings(
     db: DBSession,
     _user: ViewUser,
     status_filter: Annotated[PolicyStatus | None, Query(alias="status")] = None,
-    rule: str | None = None,
-    source: str | None = None,
+    rule: PolicyRule | None = None,
+    source: PolicySource | None = None,
     project_id: UUID | None = None,
 ) -> list[PolicyFinding]:
     return await read_service.list_findings(

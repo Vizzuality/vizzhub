@@ -40,6 +40,8 @@ def effective_status(
         return STATUS_RESOLVED
     if is_active(exception, now):
         return STATE_EXCEPTED
-    if finding.status == STATUS_UPCOMING:
+    # Upcoming is a matter of time, not of the stored status: a project whose check keeps
+    # failing still moves to open once the effective date passes.
+    if now < finding.effective_at:
         return STATUS_UPCOMING
     return STATE_OVERDUE if finding.deadline_at < now else STATUS_OPEN

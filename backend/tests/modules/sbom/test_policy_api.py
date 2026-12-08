@@ -87,7 +87,7 @@ async def _finding(
         source="repository",
         status=status,
         first_detected_at=now - timedelta(days=10),
-        effective_at=now - timedelta(days=10),
+        effective_at=now + timedelta(days=10) if status == "upcoming" else now - timedelta(days=10),
         deadline_at=now + deadline_in,
         last_seen_at=now,
         resolved_at=now if status == "resolved" else None,
@@ -382,3 +382,31 @@ async def test_findings_hide_resolved_by_default(
     by_project = (await client.get(FINDINGS, params={"project_id": str(uuid4())})).json()
     assert by_project == []
     assert (await client.get(FINDINGS, params={"status": "bogus"})).status_code == 400
+    assert (await client.get(FINDINGS, params={"rule": "bogus"})).status_code == 400
+    assert (await client.get(FINDINGS, params={"source": "bogus"})).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_stored_upcoming_past_effective_date_reads_open_and_counts(
+    client: AsyncClient, db_session: AsyncSession, login: Login, project: ProjectDB
+) -> None:
+    # The job never got to flip it (its check kept failing): time alone makes it open.
+    finding = await _finding(
+        db_session,
+        project,
+        "node",
+        rule=RULE_RUNTIME,
+        status="upcoming",
+        deadline_in=timedelta(days=80),
+    )
+    finding.effective_at = datetime.now(UTC) - timedelta(days=1)
+    await db_session.flush()
+    await login("admin")
+
+    [item] = (await client.get(FINDINGS)).json()
+    assert item["status"] == "open"
+    assert [
+        f["subject"] for f in (await client.get(FINDINGS, params={"status": "open"})).json()
+    ] == ["node"]
+    [row] = (await client.get("/api/sbom/coverage")).json()
+    assert row["open_findings"] == 1

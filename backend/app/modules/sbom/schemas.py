@@ -247,6 +247,10 @@ class CollectorComponentOut(BaseModel):
 
 
 PolicyStatus = Literal["upcoming", "open", "overdue", "excepted", "resolved"]
+PolicyRule = Literal[
+    "prohibited_library", "openssl_1", "unsupported_runtime", "unsupported_base_system"
+]
+PolicySource = Literal["deployed", "repository"]
 PolicyExceptionStatus = Literal["pending", "approved", "rejected"]
 
 
