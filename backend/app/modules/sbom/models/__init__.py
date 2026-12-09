@@ -9,6 +9,14 @@ from app.modules.sbom.models.policy import (
     SbomPolicyFindingDB,
     SbomPolicyProjectStatusDB,
 )
+from app.modules.sbom.models.policy_catalog import (
+    SbomPolicyCandidateDB,
+    SbomPolicyCatalogChangeDB,
+    SbomPolicyObservedPackageDB,
+    SbomPolicyPackageMetaDB,
+    SbomPolicyProhibitedLibraryDB,
+    SbomPolicySupportWindowDB,
+)
 from app.modules.sbom.models.repository import SbomRepositoryDB
 
 __all__ = [
@@ -19,8 +27,14 @@ __all__ = [
     "SbomDocumentProjectDB",
     "SbomEnvironmentNameDB",
     "SbomPlatformServiceDB",
+    "SbomPolicyCandidateDB",
+    "SbomPolicyCatalogChangeDB",
     "SbomPolicyExceptionDB",
     "SbomPolicyFindingDB",
+    "SbomPolicyObservedPackageDB",
+    "SbomPolicyPackageMetaDB",
+    "SbomPolicyProhibitedLibraryDB",
     "SbomPolicyProjectStatusDB",
+    "SbomPolicySupportWindowDB",
     "SbomRepositoryDB",
 ]
