@@ -11,6 +11,7 @@ from app.modules.iso_docs.api.deps import IsoDocsEditor
 from app.modules.iso_docs.schemas.asset_inventory import (
     DeviceCreate,
     DeviceResponse,
+    DeviceUpdate,
     MovementResponse,
     TransferRequest,
 )
@@ -65,3 +66,18 @@ async def transfer_device(
     row_id: UUID, data: TransferRequest, db: DBSession, user: IsoDocsEditor
 ) -> DeviceResponse:
     return await service.transfer_device(db, row_id, data, UUID(user.user_id))
+
+
+@router.patch(
+    "/devices/{row_id}",
+    responses={
+        400: {"description": "Invalid or unsupported field"},
+        403: {"description": "ISO docs editor permission required"},
+        404: {"description": "Device or managed registry not found"},
+        409: {"description": "Serial number already registered"},
+    },
+)
+async def update_device(
+    row_id: UUID, data: DeviceUpdate, db: DBSession, user: IsoDocsEditor
+) -> DeviceResponse:
+    return await service.update_device(db, row_id, data, UUID(user.user_id))

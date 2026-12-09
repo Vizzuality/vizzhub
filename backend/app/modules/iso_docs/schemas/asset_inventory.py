@@ -6,7 +6,7 @@ import datetime as dt
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DeviceStatus = Literal["Active", "Stored", "Retired", "Sold", "Returned"]
 Destination = Literal["person", "storage", "retired", "sold", "returned"]
@@ -60,4 +60,21 @@ class TransferRequest(BaseModel):
             raise ValueError("to_user is required when destination is person")
         if self.destination != "person" and self.to_user is not None:
             raise ValueError("to_user is only allowed when destination is person")
+        return self
+
+
+class DeviceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    equipment_name: str | None = Field(default=None, min_length=1)
+    description: str | None = None
+    model: str | None = None
+    asset_owner: str | None = Field(default=None, min_length=1)
+    serial_number: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _check_required_not_null(self) -> DeviceUpdate:
+        for key in ("equipment_name", "asset_owner", "serial_number"):
+            if key in self.model_fields_set and getattr(self, key) is None:
+                raise ValueError(f"{key} cannot be null")
         return self

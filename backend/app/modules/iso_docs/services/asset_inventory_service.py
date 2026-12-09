@@ -22,6 +22,7 @@ from app.modules.iso_docs.models.registry_type import RegistryTypeDB
 from app.modules.iso_docs.schemas.asset_inventory import (
     DeviceCreate,
     DeviceResponse,
+    DeviceUpdate,
     MovementResponse,
     TransferRequest,
 )
@@ -304,4 +305,48 @@ async def transfer_device(
     device = _device_from_row(device_row)
     if device is None:
         raise HTTPException(status_code=500, detail="Transferred device failed validation")
+    return device
+
+
+async def update_device(
+    db: AsyncSession, row_id: UUID, data: DeviceUpdate, user_id: UUID
+) -> DeviceResponse:
+    equipments, movements = await resolve_registries(db)
+    device_row = await db.scalar(
+        select(RegistryRowDB).where(
+            RegistryRowDB.id == row_id, RegistryRowDB.node_id == equipments.id
+        )
+    )
+    if device_row is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    changes = data.model_dump(exclude_unset=True)
+    current: dict[str, Any] = dict(device_row.data)
+    old_serial = normalize_serial(str(current.get("serial_number") or ""))
+    new_serial: str | None = None
+    if "serial_number" in changes:
+        candidate = normalize_serial(changes.pop("serial_number"))
+        if not candidate:
+            raise HTTPException(status_code=400, detail="Serial number is required")
+        if candidate != old_serial:
+            if await _serial_exists(db, equipments.id, candidate):
+                raise HTTPException(
+                    status_code=409, detail=f"Serial number already exists: {candidate}"
+                )
+            new_serial = candidate
+            current["serial_number"] = candidate
+    current.update(changes)
+
+    device_row.data = {k: v for k, v in current.items() if v is not None}
+    device_row.updated_by_id = user_id
+    if new_serial is not None:
+        for movement in await _rows(db, movements.id):
+            if normalize_serial(str(movement.data.get("serial") or "")) == old_serial:
+                movement.data = {**movement.data, "serial": new_serial}
+                movement.updated_by_id = user_id
+    await db.flush()
+    logger.info("asset_device_updated", row_id=str(row_id), user_id=str(user_id))
+    device = _device_from_row(device_row)
+    if device is None:
+        raise HTTPException(status_code=500, detail="Updated device failed validation")
     return device
