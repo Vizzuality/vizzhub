@@ -149,3 +149,32 @@ async def test_list_rows_and_export_on_managed_registry_work(
     base = f"/api/iso-docs/registries/{managed_setup['node_id']}"
     assert (await client.get(f"{base}/rows")).status_code == 200
     assert (await client.get(f"{base}/export", params={"format": "csv"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_reparent_managed_node_via_reorder_returns_409(
+    client: AsyncClient, managed_setup: dict
+):
+    group = await client.post("/api/iso-docs/nodes", json={"title": "G", "type": "group"})
+    resp = await client.put(
+        "/api/iso-docs/nodes/reorder",
+        json={
+            "items": [
+                {"id": managed_setup["node_id"], "parent_id": group.json()["id"], "position": 0}
+            ]
+        },
+    )
+    _assert_managed(resp)
+    tree = await client.get("/api/iso-docs/tree")
+    assert managed_setup["node_id"] in [n["id"] for n in tree.json()]
+
+
+@pytest.mark.asyncio
+async def test_reorder_managed_node_within_same_parent_is_allowed(
+    client: AsyncClient, managed_setup: dict
+):
+    resp = await client.put(
+        "/api/iso-docs/nodes/reorder",
+        json={"items": [{"id": managed_setup["node_id"], "parent_id": None, "position": 5}]},
+    )
+    assert resp.status_code == 200, resp.text

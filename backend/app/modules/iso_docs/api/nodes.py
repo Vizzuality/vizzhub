@@ -197,7 +197,10 @@ async def delete_node(node_id: UUID, db: DBSession, user: IsoDocsEditor) -> dict
     return {"deleted_count": descendant_count + 1}
 
 
-@router.put("/nodes/reorder", responses={404: {"description": "Node not found"}})
+@router.put(
+    "/nodes/reorder",
+    responses={404: {"description": "Node not found"}, 409: {"description": MANAGED_DETAIL}},
+)
 async def reorder_nodes(data: ReorderRequest, db: DBSession, user: IsoDocsEditor) -> dict:
     node_ids = [item.id for item in data.items]
     result = await db.execute(select(IsoDocNodeDB).where(IsoDocNodeDB.id.in_(node_ids)))
@@ -207,6 +210,11 @@ async def reorder_nodes(data: ReorderRequest, db: DBSession, user: IsoDocsEditor
         node = nodes_by_id.get(item.id)
         if not node:
             raise HTTPException(status_code=404, detail=f"Node {item.id} not found")
+        if item.parent_id != node.parent_id:
+            await ensure_node_not_managed(db, node)
+
+    for item in data.items:
+        node = nodes_by_id[item.id]
         node.parent_id = item.parent_id
         node.position = item.position
     await db.flush()
