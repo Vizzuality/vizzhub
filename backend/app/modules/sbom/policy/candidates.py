@@ -22,6 +22,7 @@ from app.modules.sbom.policy.package_signals import (
 logger = structlog.get_logger()
 
 MAX_CONCURRENT_LOOKUPS = 8
+CACHE_COMMIT_BATCH = 200
 
 
 def _projects_json(package: ObservedPackage) -> list[dict[str, str]]:
@@ -34,14 +35,16 @@ async def _resolve_metas(
     packages: dict[tuple[str, str], ObservedPackage],
     now: datetime,
 ) -> dict[tuple[str, str], PackageMeta]:
-    """Cache hits come from the DB, misses are fetched concurrently, then cached in order.
+    """Cache hits come from the DB, misses are fetched concurrently and cached.
 
+    The cache is keyed by normalized name; lookups use the display name. Cache writes are
+    committed every `CACHE_COMMIT_BATCH` packages so a job timeout keeps what was fetched.
     The session is only touched sequentially; concurrency is limited to the HTTP fetches.
     """
     metas: dict[tuple[str, str], PackageMeta] = {}
     misses: list[tuple[str, str]] = []
-    for key, package in packages.items():
-        cached = await read_cached_meta(db, key[0], package.display_name, now)
+    for key in packages:
+        cached = await read_cached_meta(db, key[0], key[1], now)
         if cached is None:
             misses.append(key)
         else:
@@ -57,32 +60,38 @@ async def _resolve_metas(
                 logger.warning("sbom_candidate_lookup_failed", ecosystem=key[0], name=key[1])
                 return None
 
-    fetched = await asyncio.gather(*(fetch(key) for key in misses))
-    for key, meta in zip(misses, fetched, strict=True):
-        if meta is None:
-            continue
-        await write_cached_meta(db, key[0], packages[key].display_name, meta, now)
-        metas[key] = meta
+    for start in range(0, len(misses), CACHE_COMMIT_BATCH):
+        batch = misses[start : start + CACHE_COMMIT_BATCH]
+        fetched = await asyncio.gather(*(fetch(key) for key in batch))
+        for key, meta in zip(batch, fetched, strict=True):
+            if meta is None:
+                continue
+            await write_cached_meta(db, key[0], key[1], meta, now)
+            metas[key] = meta
+        await db.commit()
     return metas
 
 
 async def detect_candidates(
     db: AsyncSession, client: httpx.AsyncClient, now: datetime
 ) -> list[SbomPolicyCandidateDB]:
-    """Return the candidates that became pending in this run; flushes, never commits."""
-    catalog = await load_catalog(db)
-    existing = {
-        (row.ecosystem, row.name): row
-        for row in (await db.execute(select(SbomPolicyCandidateDB))).scalars().all()
-    }
-    proposed: list[SbomPolicyCandidateDB] = []
+    """Return the candidates that became pending in this run.
 
+    Commits only the package-metadata cache (in batches, see `_resolve_metas`); candidate
+    rows are flushed and left for the caller to commit.
+    """
+    catalog = await load_catalog(db)
     packages = {
         key: package
         for key, package in (await observed_packages(db)).items()
         if key not in catalog.prohibited
     }
     metas = await _resolve_metas(db, client, packages, now)
+    existing = {
+        (row.ecosystem, row.name): row
+        for row in (await db.execute(select(SbomPolicyCandidateDB))).scalars().all()
+    }
+    proposed: list[SbomPolicyCandidateDB] = []
     for (ecosystem, name), package in packages.items():
         meta = metas.get((ecosystem, name))
         if meta is None:

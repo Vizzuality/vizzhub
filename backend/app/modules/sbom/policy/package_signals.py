@@ -1,5 +1,6 @@
 """Deprecation and maintenance signals for npm and PyPI packages."""
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,6 +22,8 @@ NPM_REGISTRY = "https://registry.npmjs.org"
 PYPI = "https://pypi.org/pypi"
 DEPS_DEV_SYSTEMS = {"npm": "npm", "pypi": "pypi"}
 CACHE_TTL = timedelta(days=7)
+CACHE_TTL_JITTER_MINUTES = 24 * 60
+DEPRECATED_PROJECT_STATUSES = frozenset({"archived", "deprecated"})
 UNMAINTAINED_AFTER = timedelta(days=730)
 
 
@@ -116,30 +119,75 @@ async def _npm_metadata(
     )
 
 
+def _pypi_project_status(data: dict[str, Any], info: dict[str, Any]) -> str | None:
+    """PEP 792 status ("archived", "deprecated"...), read defensively from either spelling."""
+    for container in (info, data):
+        for key in ("project_status", "project-status"):
+            raw = container.get(key)
+            if isinstance(raw, str) and raw:
+                return raw
+            if isinstance(raw, dict):
+                value = raw.get("status")
+                if isinstance(value, str) and value:
+                    reason = raw.get("reason")
+                    return f"{value} ({reason})" if isinstance(reason, str) and reason else value
+    return None
+
+
+def _pypi_deprecation(data: dict[str, Any], info: dict[str, Any]) -> str | None:
+    if info.get("yanked") is True:
+        reason = info.get("yanked_reason")
+        return (
+            f"Latest release yanked: {reason}"
+            if isinstance(reason, str) and reason
+            else "Latest release yanked"
+        )
+    status = _pypi_project_status(data, info)
+    if status and status.split(" ", 1)[0] in DEPRECATED_PROJECT_STATUSES:
+        return f"Project status: {status}"
+    return None
+
+
 async def _pypi_metadata(
     client: httpx.AsyncClient, name: str
 ) -> tuple[str | None, list[str], list[str], str | None]:
-    info = _as_dict(
-        _as_dict(await _get_json(client, f"{PYPI}/{quote(name, safe='')}/json")).get("info")
-    )
+    data = _as_dict(await _get_json(client, f"{PYPI}/{quote(name, safe='')}/json"))
+    info = _as_dict(data.get("info"))
     raw_keywords = info.get("keywords")
     keywords = raw_keywords.replace(",", " ").split() if isinstance(raw_keywords, str) else []
     classifiers = [c for c in info.get("classifiers") or [] if isinstance(c, str)]
     summary = info.get("summary")
-    return summary if isinstance(summary, str) else None, keywords, classifiers, None
+    return (
+        summary if isinstance(summary, str) else None,
+        keywords,
+        classifiers,
+        _pypi_deprecation(data, info),
+    )
 
 
 async def fetch_meta(client: httpx.AsyncClient, ecosystem: str, name: str) -> PackageMeta:
-    deprecated, published, score, source_project = await _deps_dev_signals(client, ecosystem, name)
+    """Registry metadata first; deps.dev is only asked about security-related packages."""
     registry = _npm_metadata if ecosystem == "npm" else _pypi_metadata
     description, keywords, classifiers, registry_deprecated = await registry(client, name)
+    evidence = classify(description, keywords, classifiers)
+    if not evidence:
+        return PackageMeta(deprecated=registry_deprecated, evidence=[])
+    deprecated, published, score, source_project = await _deps_dev_signals(client, ecosystem, name)
     return PackageMeta(
         deprecated=registry_deprecated or deprecated,
         latest_published_at=published,
         maintained_score=score,
         source_project=source_project,
-        evidence=classify(description, keywords, classifiers),
+        evidence=evidence,
     )
+
+
+def cache_ttl(ecosystem: str, name: str) -> timedelta:
+    """Seven days give or take one, fixed per package, so cached entries don't expire together."""
+    digest = hashlib.sha256(f"{ecosystem}:{name}".encode()).digest()
+    span = 2 * CACHE_TTL_JITTER_MINUTES + 1
+    offset = int.from_bytes(digest[:4], "big") % span - CACHE_TTL_JITTER_MINUTES
+    return CACHE_TTL + timedelta(minutes=offset)
 
 
 def _to_meta(row: SbomPolicyPackageMetaDB) -> PackageMeta:
@@ -157,7 +205,7 @@ async def read_cached_meta(
 ) -> PackageMeta | None:
     """The cached metadata when it is still fresh, otherwise `None`."""
     row = await db.get(SbomPolicyPackageMetaDB, (ecosystem, name))
-    if row is not None and now - row.fetched_at < CACHE_TTL:
+    if row is not None and now - row.fetched_at < cache_ttl(ecosystem, name):
         return _to_meta(row)
     return None
 

@@ -229,3 +229,52 @@ async def test_misses_fetched_concurrently_within_limit(
     proposed = await _run(db_session)
     assert len(proposed) == 20
     assert 1 < state["peak"] <= 8
+
+
+@pytest.mark.asyncio
+async def test_cache_is_keyed_by_normalized_name(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observed = {("pypi", "pycryptodome"): ObservedPackage("PyCryptodome", [ALPHA])}
+    calls = _patch(monkeypatch, observed, {"PyCryptodome": _deprecated()})
+    await _run(db_session)
+    assert calls == ["PyCryptodome"]
+    names = (await db_session.scalars(select(SbomPolicyPackageMetaDB.name))).all()
+    assert names == ["pycryptodome"]
+
+    renamed = {("pypi", "pycryptodome"): ObservedPackage("pycryptodome", [ALPHA])}
+    calls = _patch(monkeypatch, renamed, {})
+    await _run(db_session)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_non_security_packages_are_cached(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observed = {("npm", "left-pad"): ObservedPackage("left-pad", [ALPHA])}
+    calls = _patch(monkeypatch, observed, {"left-pad": PackageMeta(evidence=[])})
+    assert await _run(db_session) == []
+    assert calls == ["left-pad"]
+    calls = _patch(monkeypatch, observed, {})
+    assert await _run(db_session) == []
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_cache_writes_are_committed_in_batches(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = [f"lib{i}" for i in range(5)]
+    observed = {("npm", n): ObservedPackage(n, [ALPHA]) for n in names}
+    metas: dict[str, Any] = {n: PackageMeta(evidence=[]) for n in names}
+    metas["lib4"] = TimeoutError("job timeout")
+    _patch(monkeypatch, observed, metas)
+    monkeypatch.setattr(module, "CACHE_COMMIT_BATCH", 2)
+
+    with pytest.raises(TimeoutError):
+        await _run(db_session)
+    await db_session.rollback()
+
+    cached = (await db_session.scalars(select(SbomPolicyPackageMetaDB.name))).all()
+    assert sorted(cached) == ["lib0", "lib1", "lib2", "lib3"]

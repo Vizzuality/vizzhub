@@ -6,7 +6,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.policy.package_signals import (
+    CACHE_TTL,
     PackageMeta,
+    cache_ttl,
     cached_meta,
     fetch_meta,
     signals,
@@ -154,10 +156,66 @@ async def test_cache_reused_within_a_week(db_session: AsyncSession) -> None:
     async with _client(ROUTES, seen) as client:
         first = await cached_meta(db_session, client, "npm", "crypto-js", NOW)
         calls = len(seen)
-        second = await cached_meta(db_session, client, "npm", "crypto-js", NOW + timedelta(days=6))
+        second = await cached_meta(db_session, client, "npm", "crypto-js", NOW + timedelta(days=5))
         assert len(seen) == calls
         assert second.deprecated == first.deprecated
         assert second.evidence == first.evidence
 
-        await cached_meta(db_session, client, "npm", "crypto-js", NOW + timedelta(days=8))
+        await cached_meta(db_session, client, "npm", "crypto-js", NOW + timedelta(days=9))
         assert len(seen) == calls * 2
+
+
+def test_cache_ttl_is_jittered_per_package() -> None:
+    ttls = {cache_ttl("npm", f"pkg{i}") for i in range(50)}
+    assert len(ttls) > 10
+    assert all(CACHE_TTL - timedelta(days=1) <= t <= CACHE_TTL + timedelta(days=1) for t in ttls)
+    assert cache_ttl("npm", "crypto-js") == cache_ttl("npm", "crypto-js")
+
+
+@pytest.mark.asyncio
+async def test_non_security_package_skips_deps_dev() -> None:
+    seen: list[str] = []
+    routes = {"/left-pad/latest": {"description": "String left pad", "deprecated": "use padStart"}}
+    async with _client(routes, seen) as client:
+        meta = await fetch_meta(client, "npm", "left-pad")
+
+    assert seen == ["/left-pad/latest"]
+    assert meta == PackageMeta(deprecated="use padStart", evidence=[])
+
+
+def _pypi(info: dict[str, Any], **top: Any) -> dict[str, Any]:
+    return {
+        "/pypi/oldcrypt/json": {
+            "info": {"summary": "x", "classifiers": ["Topic :: Security"], **info},
+            **top,
+        }
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            _pypi({"yanked": True, "yanked_reason": "Broken key derivation"}),
+            "Latest release yanked: Broken key derivation",
+        ),
+        (_pypi({"yanked": True, "yanked_reason": None}), "Latest release yanked"),
+        (
+            _pypi({"project_status": {"status": "archived", "reason": "Unmaintained"}}),
+            "Project status: archived (Unmaintained)",
+        ),
+        (_pypi({"project_status": "deprecated"}), "Project status: deprecated"),
+        (_pypi({}, **{"project-status": {"status": "archived"}}), "Project status: archived"),
+        (_pypi({"project_status": {"status": "active"}, "yanked": False}), None),
+        (_pypi({"project_status": ["weird"]}), None),
+    ],
+)
+async def test_pypi_native_deprecation(payload: dict[str, Any], expected: str | None) -> None:
+    seen: list[str] = []
+    async with _client(payload, seen) as client:
+        meta = await fetch_meta(client, "pypi", "oldcrypt")
+
+    assert meta.deprecated == expected
+    assert [s["kind"] for s in signals(meta, NOW)] == (["deprecated"] if expected else [])
+    assert not any("pypi.org" in p and p != "/pypi/oldcrypt/json" for p in seen)
