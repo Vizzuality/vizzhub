@@ -16,6 +16,10 @@ from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.page_version import IsoDocVersionDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.models.registry_type import RegistryTypeDB
+from app.modules.iso_docs.services.managed_registries import (
+    EQUIPMENTS_TYPE_SLUG,
+    MANAGED_DETAIL,
+)
 from mcp_server.handlers.iso_docs import execute
 
 
@@ -392,3 +396,92 @@ async def test_unknown_action_raises(
         await execute(
             "nonexistent_action", None, {}, test_user.id, db_session,
         )
+
+
+@pytest_asyncio.fixture
+async def managed_registry(db_session: AsyncSession, test_user: UserDB) -> dict:
+    rt = RegistryTypeDB(
+        name="Asset Inventory Equipments",
+        slug=EQUIPMENTS_TYPE_SLUG,
+        is_yearly=False,
+        schema=[{"key": "name", "label": "Name", "type": "text"}],
+    )
+    db_session.add(rt)
+    await db_session.flush()
+
+    group = IsoDocNodeDB(
+        title="Assets", slug="assets", type="group", position=5,
+        created_by_id=test_user.id,
+    )
+    db_session.add(group)
+    await db_session.flush()
+
+    node = IsoDocNodeDB(
+        title="Equipments",
+        slug="equipments",
+        type="registry",
+        position=0,
+        registry_type_id=rt.id,
+        created_by_id=test_user.id,
+    )
+    db_session.add(node)
+    await db_session.flush()
+    row = RegistryRowDB(
+        node_id=node.id, row_index=0, data={"name": "Laptop"},
+        created_by_id=test_user.id,
+    )
+    db_session.add(row)
+    await db_session.flush()
+    await db_session.refresh(row)
+    return {"node": node, "row": row, "group": group}
+
+
+@pytest.mark.asyncio
+async def test_create_registry_row_on_managed_registry_rejected(
+    db_session: AsyncSession, test_user: UserDB, managed_registry: dict,
+) -> None:
+    with pytest.raises(ValueError, match=MANAGED_DETAIL):
+        await execute(
+            "create_registry_row", "equipments", {"data": {"name": "X"}},
+            test_user.id, db_session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_update_and_delete_registry_row_on_managed_registry_rejected(
+    db_session: AsyncSession, test_user: UserDB, managed_registry: dict,
+) -> None:
+    row_id = str(managed_registry["row"].id)
+    with pytest.raises(ValueError, match=MANAGED_DETAIL):
+        await execute(
+            "update_registry_row", "equipments",
+            {"row_id": row_id, "data": {"name": "Y"}}, test_user.id, db_session,
+        )
+    with pytest.raises(ValueError, match=MANAGED_DETAIL):
+        await execute(
+            "delete_registry_row", "equipments", {"row_id": row_id},
+            test_user.id, db_session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_and_move_managed_node_rejected(
+    db_session: AsyncSession, test_user: UserDB, managed_registry: dict,
+) -> None:
+    with pytest.raises(ValueError, match=MANAGED_DETAIL):
+        await execute("delete_node", "equipments", {}, test_user.id, db_session)
+    with pytest.raises(ValueError, match=MANAGED_DETAIL):
+        await execute(
+            "update_node", "equipments", {"parent_slug": "assets"},
+            test_user.id, db_session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rename_managed_node_allowed(
+    db_session: AsyncSession, test_user: UserDB, managed_registry: dict,
+) -> None:
+    result = await execute(
+        "update_node", "equipments", {"title": "Devices"}, test_user.id, db_session,
+    )
+    assert result["title"] == "Devices"

@@ -18,6 +18,10 @@ from app.modules.iso_docs.models.page_version import IsoDocVersionDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.models.registry_type import RegistryTypeDB
 from app.modules.iso_docs.schemas.metadata import ChangelogEntry
+from app.modules.iso_docs.services.managed_registries import (
+    MANAGED_DETAIL,
+    is_managed_node,
+)
 from app.modules.iso_docs.services.registry_service import (
     get_next_row_index,
     strip_computed_keys,
@@ -125,6 +129,8 @@ async def _resolve_registry(
 ) -> tuple[IsoDocNodeDB, RegistryTypeDB]:
     """Find a registry node by slug and load its registry type."""
     node = await resolve_node_by_slug(session, IsoDocNodeDB, slug)
+    if await is_managed_node(session, node):
+        raise ValueError(MANAGED_DETAIL)
     if node.type not in ("registry", "widget"):
         raise ValueError(
             f"Node '{slug}' is type '{node.type}', expected 'registry' or 'widget'"
@@ -378,6 +384,11 @@ async def _update_node(
     if not target:
         raise ValueError("target (slug) is required for update_node")
 
+    if "parent_slug" in payload:
+        node = await resolve_node_by_slug(session, IsoDocNodeDB, target)
+        if await is_managed_node(session, node):
+            raise ValueError(MANAGED_DETAIL)
+
     result = await update_node_tree(
         session, IsoDocNodeDB, target, payload, user_id,
         tree_service=tree_service,
@@ -398,6 +409,10 @@ async def _delete_node(
 ) -> dict:
     if not target:
         raise ValueError("target (slug) is required for delete_node")
+
+    node = await resolve_node_by_slug(session, IsoDocNodeDB, target)
+    if await is_managed_node(session, node):
+        raise ValueError(MANAGED_DETAIL)
 
     await delete_leaf_node(session, IsoDocNodeDB, target)
     logger.info("mcp_iso_node_deleted", slug=target)
