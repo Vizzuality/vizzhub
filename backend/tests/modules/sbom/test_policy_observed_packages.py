@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models.project import ProjectDB, ProjectStatus
+from app.modules.sbom.models.policy import SbomPolicyProjectStatusDB
 from app.modules.sbom.models.policy_catalog import SbomPolicyObservedPackageDB
 from app.modules.sbom.policy.catalog import load_catalog
 from app.modules.sbom.policy.evaluate import Observation
@@ -28,6 +29,11 @@ async def _project(db: AsyncSession, code: str, name: str, status: str) -> Proje
     db.add(project)
     await db.commit()
     return project
+
+
+async def _all(db: AsyncSession) -> list[SbomPolicyObservedPackageDB]:
+    db.expire_all()
+    return list((await db.execute(select(SbomPolicyObservedPackageDB))).scalars().all())
 
 
 async def _rows(db: AsyncSession) -> dict[tuple[str, str], SbomPolicyObservedPackageDB]:
@@ -76,14 +82,10 @@ async def test_drops_packages_no_longer_seen(
     later = now + timedelta(days=1)
     await record_observed_packages(db_session, project.id, [_pkg("npm", "a")], later)
     await db_session.commit()
-    assert len(await _all(db_session)) == 2
-    mine = [r for r in await _all(db_session) if r.project_id == project_id]
+    everything = await _all(db_session)
+    assert len(everything) == 2
+    mine = [r for r in everything if r.project_id == project_id]
     assert [(r.name, r.last_seen_at) for r in mine] == [("a", later)]
-
-
-async def _all(db: AsyncSession) -> list[SbomPolicyObservedPackageDB]:
-    db.expire_all()
-    return list((await db.execute(select(SbomPolicyObservedPackageDB))).scalars().all())
 
 
 @pytest.mark.asyncio
@@ -154,3 +156,52 @@ async def test_successful_check_records_merged_packages(
         catalog,
     )
     assert ("npm", "fresh") in await _rows(db_session)
+
+
+@pytest.mark.asyncio
+async def test_records_thousands_of_packages(
+    db_session: AsyncSession, default_program: str
+) -> None:
+    project = await _project(db_session, "OB9", "alpha", ProjectStatus.LIVE.value)
+    now = datetime.now(UTC)
+    await record_observed_packages(
+        db_session, project.id, [_pkg("npm", f"old-{i}") for i in range(10)], now
+    )
+    await db_session.commit()
+    big = [_pkg("npm", f"pkg-{i}") for i in range(7000)]
+    await record_observed_packages(db_session, project.id, big, now)
+    await db_session.commit()
+    names = {r.name for r in await _all(db_session)}
+    assert len(names) == 7000
+    assert not any(n.startswith("old-") for n in names)
+
+
+@pytest.mark.asyncio
+async def test_recording_failure_does_not_block_check(
+    db_session: AsyncSession, default_program: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await _project(db_session, "OB10", "alpha", ProjectStatus.LIVE.value)
+
+    async def repo(
+        client: httpx.AsyncClient, token: str, repo: str
+    ) -> tuple[list[Observation], list[dict[str, Any]]]:
+        return [_pkg("npm", "crypto-js")], []
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(job, "repository_observations", repo)
+    monkeypatch.setattr(job, "record_observed_packages", boom)
+    catalog = await load_catalog(db_session)
+    outcome = await job._check_project(
+        db_session,
+        None,  # type: ignore[arg-type]
+        "t",
+        job._Project(project.id, project.name, "acme/widget", None),
+        datetime.now(UTC),
+        catalog,
+    )
+    assert outcome.ok is True
+    db_session.expire_all()
+    status = (await db_session.execute(select(SbomPolicyProjectStatusDB))).scalar_one()
+    assert status.ok is True

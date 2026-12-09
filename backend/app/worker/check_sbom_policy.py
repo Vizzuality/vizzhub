@@ -94,6 +94,17 @@ def _uncovered(
     return [entry for entry in undetermined if entry.get("subject") not in covered]
 
 
+async def _remember_packages(
+    db: AsyncSession, project: _Project, observations: list[Observation], now: datetime
+) -> None:
+    """Candidate-detection input only: a failure here must not block the policy check."""
+    try:
+        async with db.begin_nested():
+            await record_observed_packages(db, project.id, observations, now)
+    except Exception:
+        logger.exception("sbom_observed_packages_record_failed", project_id=str(project.id))
+
+
 async def _check_project(
     db: AsyncSession,
     client: httpx.AsyncClient,
@@ -121,7 +132,7 @@ async def _check_project(
 
     merged = merge_sources(deployed, repository)
     violations = evaluate(merged, now.astimezone(UTC).date(), catalog)
-    await record_observed_packages(db, project.id, merged, now)
+    await _remember_packages(db, project, merged, now)
     changes = await reconcile_project(db, project.id, violations, now)
     await record_project_status(
         db,

@@ -15,6 +15,7 @@ from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.cyclonedx import normalize_name
 
 TRACKED_ECOSYSTEMS = frozenset({"npm", "pypi"})
+CHUNK_SIZE = 1000
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,9 @@ async def record_observed_packages(
         key = (obs.ecosystem_or_component, normalize_name(obs.name))
         seen[key] = min(obs.name, seen.get(key, obs.name))
 
-    if seen:
+    # Chunked: asyncpg caps a statement at 32,767 bind parameters.
+    items = list(seen.items())
+    for start in range(0, len(items), CHUNK_SIZE):
         stmt = insert(SbomPolicyObservedPackageDB).values(
             [
                 {
@@ -44,7 +47,7 @@ async def record_observed_packages(
                     "display_name": display_name,
                     "last_seen_at": now,
                 }
-                for (ecosystem, name), display_name in seen.items()
+                for (ecosystem, name), display_name in items[start : start + CHUNK_SIZE]
             ]
         )
         await db.execute(
@@ -53,16 +56,21 @@ async def record_observed_packages(
                 set_={"display_name": stmt.excluded.display_name, "last_seen_at": now},
             )
         )
-    stale = delete(SbomPolicyObservedPackageDB).where(
-        SbomPolicyObservedPackageDB.project_id == project_id
+    existing = await db.execute(
+        select(SbomPolicyObservedPackageDB.ecosystem, SbomPolicyObservedPackageDB.name).where(
+            SbomPolicyObservedPackageDB.project_id == project_id
+        )
     )
-    if seen:
-        stale = stale.where(
-            tuple_(SbomPolicyObservedPackageDB.ecosystem, SbomPolicyObservedPackageDB.name).not_in(
-                list(seen)
+    stale = [(eco, name) for eco, name in existing.all() if (eco, name) not in seen]
+    for start in range(0, len(stale), CHUNK_SIZE):
+        await db.execute(
+            delete(SbomPolicyObservedPackageDB).where(
+                SbomPolicyObservedPackageDB.project_id == project_id,
+                tuple_(SbomPolicyObservedPackageDB.ecosystem, SbomPolicyObservedPackageDB.name).in_(
+                    stale[start : start + CHUNK_SIZE]
+                ),
             )
         )
-    await db.execute(stale)
 
 
 async def observed_packages(db: AsyncSession) -> dict[tuple[str, str], ObservedPackage]:
