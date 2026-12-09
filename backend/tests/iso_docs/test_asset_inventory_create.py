@@ -130,3 +130,46 @@ async def test_create_device_forbidden_for_non_editor(db_session: AsyncSession, 
         else:
             app.dependency_overrides[get_current_user] = previous
     assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "document", ["javascript:alert(1)", "  JavaScript:alert(1)", "data:text/html,x"]
+)
+async def test_create_device_unsafe_document_scheme_400(
+    client: AsyncClient, db_session: AsyncSession, seeded: dict, document: str
+):
+    equipments = await _count(db_session, seeded["equipments_node"].id)
+    movements = await _count(db_session, seeded["movements_node"].id)
+    resp = await client.post(f"{BASE}/devices", json=_payload(document=document))
+    assert resp.status_code == 400, resp.text
+    assert await _count(db_session, seeded["equipments_node"].id) == equipments
+    assert await _count(db_session, seeded["movements_node"].id) == movements
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("document", ["https://docs.example.com/d", "DOC-2", "", None])
+async def test_create_device_allowed_document_values(
+    client: AsyncClient, seeded: dict, document: str | None
+):
+    resp = await client.post(f"{BASE}/devices", json=_payload(document=document))
+    assert resp.status_code == 201, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["equipment_name", "asset_owner"])
+async def test_create_device_whitespace_required_field_400(
+    client: AsyncClient, seeded: dict, field: str
+):
+    resp = await client.post(f"{BASE}/devices", json=_payload(**{field: "   "}))
+    assert resp.status_code == 400, resp.text
+
+
+@pytest.mark.asyncio
+async def test_create_device_strips_name_and_owner(client: AsyncClient, seeded: dict):
+    resp = await client.post(
+        f"{BASE}/devices", json=_payload(equipment_name="  Laptop D ", asset_owner=" Owner Co ")
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["equipment_name"] == "Laptop D"
+    assert resp.json()["asset_owner"] == "Owner Co"

@@ -4,13 +4,33 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DeviceStatus = Literal["Active", "Stored", "Retired", "Sold", "Returned"]
 Destination = Literal["person", "storage", "retired", "sold", "returned"]
 MovementStatus = Literal["Assigned", "Transferred", "Stored", "Retired", "Sold", "Returned"]
+
+
+_SAFE_DOCUMENT_SCHEMES = frozenset({"http", "https"})
+
+
+def _check_document(value: str | None) -> str | None:
+    """Allow empty, plain references (no scheme) and http(s) links; reject other schemes.
+
+    The document is rendered as a link, so ``javascript:``/``data:`` values must never be stored.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    scheme = urlsplit(value).scheme.lower()
+    if scheme and scheme not in _SAFE_DOCUMENT_SCHEMES:
+        raise ValueError("document must be an http(s) link or a plain reference")
+    return value
 
 
 class DeviceResponse(BaseModel):
@@ -38,6 +58,8 @@ class MovementResponse(BaseModel):
 
 
 class DeviceCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     equipment_name: str = Field(min_length=1)
     description: str | None = None
     model: str | None = None
@@ -47,12 +69,16 @@ class DeviceCreate(BaseModel):
     date: dt.date
     document: str | None = None
 
+    _document_safe = field_validator("document")(_check_document)
+
 
 class TransferRequest(BaseModel):
     destination: Destination
     to_user: str | None = None
     date: dt.date
     document: str | None = None
+
+    _document_safe = field_validator("document")(_check_document)
 
     @model_validator(mode="after")
     def _check_to_user(self) -> TransferRequest:
@@ -64,7 +90,7 @@ class TransferRequest(BaseModel):
 
 
 class DeviceUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     equipment_name: str | None = Field(default=None, min_length=1)
     description: str | None = None

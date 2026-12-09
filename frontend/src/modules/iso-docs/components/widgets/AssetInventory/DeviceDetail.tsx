@@ -15,7 +15,7 @@ import type {
 } from '../../../types/assetInventory';
 import type { ColumnDef } from '../../../types/registry';
 import { HolderLabel, StatusLabel } from './DeviceTable';
-import { errorDetail } from './utils';
+import { errorDetail, safeHref } from './utils';
 
 type EditableKey = keyof DeviceUpdate;
 
@@ -28,11 +28,13 @@ const EDITABLE_FIELDS: readonly (ColumnDef & { key: EditableKey })[] = [
 ];
 
 interface DocumentLinkProps {
-  readonly href: string | null;
+  readonly value: string | null;
 }
 
-function DocumentLink({ href }: DocumentLinkProps): JSX.Element | null {
-  if (!href) return null;
+function DocumentLink({ value }: DocumentLinkProps): JSX.Element | null {
+  if (!value) return null;
+  const href = safeHref(value);
+  if (!href) return <span className="text-muted-foreground break-all">{value}</span>;
   return (
     <a
       href={href}
@@ -75,7 +77,7 @@ function HistoryList({ rowId }: HistoryListProps): JSX.Element {
             {movementTarget(movement)}
             <span className="text-muted-foreground"> · {movement.status}</span>
           </span>
-          <DocumentLink href={movement.document} />
+          <DocumentLink value={movement.document} />
         </li>
       ))}
     </ol>
@@ -100,7 +102,8 @@ export function DeviceDetail({ device, isEditor, onOpenChange }: DeviceDetailPro
     if (!device) return;
     const field = EDITABLE_FIELDS.find((f) => f.key === key);
     if (!field) return;
-    if (field.required && (value === null || value === '')) {
+    const normalized = typeof value === 'string' ? value.trim() || null : value;
+    if (field.required && normalized === null) {
       setError(`${field.label} cannot be empty.`);
       return;
     }
@@ -108,7 +111,7 @@ export function DeviceDetail({ device, isEditor, onOpenChange }: DeviceDetailPro
     try {
       await updateDevice.mutateAsync({
         rowId: device.row_id,
-        body: { [field.key]: value } as DeviceUpdate,
+        body: { [field.key]: normalized } as DeviceUpdate,
       });
     } catch (err) {
       setError(errorDetail(err, 'Could not save the change'));

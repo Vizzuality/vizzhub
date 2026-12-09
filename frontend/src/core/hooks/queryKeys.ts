@@ -327,6 +327,7 @@ export const queryKeys = {
     driveStatus: ['iso-docs', 'drive-status'] as const,
     registryTypes: ['iso-docs', 'registry-types'] as const,
     registryType: (id: string) => ['iso-docs', 'registry-types', id] as const,
+    registryRowsAll: ['iso-docs', 'registry-rows'] as const,
     registryRows: (nodeId: string, year?: number) =>
       ['iso-docs', 'registry-rows', nodeId, year] as const,
     registryYears: (nodeId: string) =>

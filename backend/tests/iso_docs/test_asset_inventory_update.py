@@ -82,3 +82,10 @@ async def test_update_required_field_empty_400(client: AsyncClient, seeded: dict
 async def test_update_unknown_device_404(client: AsyncClient, seeded: dict):
     resp = await client.patch(f"{BASE}/devices/{seeded['equipments_node'].id}", json={"model": "M"})
     assert resp.status_code == 404, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["equipment_name", "asset_owner"])
+async def test_update_whitespace_required_field_400(client: AsyncClient, seeded: dict, field: str):
+    resp = await _patch(client, seeded, "AAA111", {field: "   "})
+    assert resp.status_code == 400, resp.text

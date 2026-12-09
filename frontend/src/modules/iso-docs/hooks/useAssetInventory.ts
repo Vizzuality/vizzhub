@@ -30,7 +30,7 @@ export interface UpdateDeviceVariables {
 function invalidateInventory(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: queryKeys.isoDocs.assetDevices });
   // Both managed registries change on every write, whichever node is showing them.
-  queryClient.invalidateQueries({ queryKey: ['iso-docs', 'registry-rows'] });
+  queryClient.invalidateQueries({ queryKey: queryKeys.isoDocs.registryRowsAll });
 }
 
 export function useDevices(): UseQueryResult<DeviceResponse[]> {

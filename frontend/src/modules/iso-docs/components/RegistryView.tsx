@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { Plus, Download, Upload, Settings, Trash2, ChevronLeft, ChevronRight, Paperclip, ArrowUp, ArrowDown, Columns3, CheckCircle2, AlertCircle, X, Expand, Copy, Info } from 'lucide-react';
 import { AxiosError } from 'axios';
+import { Link } from 'react-router-dom';
 import { Button } from '@/shared/components/ui/button';
 import {
   Select,
@@ -55,6 +56,8 @@ interface RegistryViewProps {
 }
 
 const CURRENT_YEAR = new Date().getFullYear();
+
+const ASSET_INVENTORY_WIDGET_URL = '/iso/docs?page=asset-inventory-devices';
 
 const YEAR_OPTIONS: number[] = Array.from(
   { length: 12 },
@@ -407,7 +410,10 @@ export function RegistryView({ nodeId, registryTypeId, isEditor: canEdit, header
         {isManaged && (
           <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-print-hide>
             <Info className="h-3.5 w-3.5 shrink-0" />
-            Managed from Asset Inventory - Devices
+            Managed from
+            <Link to={ASSET_INVENTORY_WIDGET_URL} className="text-primary hover:underline">
+              Asset Inventory - Devices
+            </Link>
           </p>
         )}
         <div className="flex items-center justify-between gap-2 flex-wrap" data-registry-toolbar>

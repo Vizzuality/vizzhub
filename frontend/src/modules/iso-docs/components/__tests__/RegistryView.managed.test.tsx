@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { RegistryRow, RegistryType } from '../../types/registry';
 
 const BASE_TYPE: RegistryType = {
@@ -64,15 +65,25 @@ vi.mock('../../hooks/useRegistryAttachments', () => ({
 
 import { RegistryView } from '../RegistryView';
 
+function renderView(): void {
+  render(
+    <MemoryRouter>
+      <RegistryView nodeId="node-1" registryTypeId="rt-1" isEditor />
+    </MemoryRouter>,
+  );
+}
+
 describe('RegistryView managed registries', () => {
   beforeEach(() => {
     currentType = BASE_TYPE;
   });
 
   it('RegistryView hides edit affordances and shows the notice for a managed registry', () => {
-    render(<RegistryView nodeId="node-1" registryTypeId="rt-1" isEditor />);
+    renderView();
 
-    expect(screen.getByText('Managed from Asset Inventory - Devices')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'Asset Inventory - Devices' });
+    expect(link).toHaveAttribute('href', '/iso/docs?page=asset-inventory-devices');
+    expect(screen.getByText(/managed from/i)).toBeInTheDocument();
     expect(screen.getByText('MacBook Air')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /add row/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /import csv/i })).not.toBeInTheDocument();
@@ -81,9 +92,9 @@ describe('RegistryView managed registries', () => {
 
   it('keeps edit affordances for an unmanaged registry', () => {
     currentType = { ...BASE_TYPE, managed: false };
-    render(<RegistryView nodeId="node-1" registryTypeId="rt-1" isEditor />);
+    renderView();
 
-    expect(screen.queryByText('Managed from Asset Inventory - Devices')).not.toBeInTheDocument();
+    expect(screen.queryByText(/managed from/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add row/i })).toBeInTheDocument();
   });
 });
