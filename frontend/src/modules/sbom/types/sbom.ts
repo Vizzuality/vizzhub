@@ -257,9 +257,16 @@ export interface SupportWindow {
   source: string;
 }
 
+export interface WindowComponentFreshness {
+  component: string;
+  refreshed_at: string | null;
+  stale: boolean;
+}
+
 export interface PolicyCatalog {
   prohibited: ProhibitedLibrary[];
   windows: SupportWindow[];
+  window_components: WindowComponentFreshness[];
   windows_refreshed_at: string | null;
   windows_stale: boolean;
 }

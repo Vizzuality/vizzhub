@@ -175,6 +175,11 @@ const CATALOG: PolicyCatalog = {
   windows: [
     { component: 'python', line: '3.9', end_of_support: '2025-10-31', source: 'endoflife.date' },
     { component: 'python', line: '3.13', end_of_support: null, source: 'endoflife.date' },
+    { component: 'node', line: '24', end_of_support: '2028-04-30', source: 'endoflife.date' },
+  ],
+  window_components: [
+    { component: 'node', refreshed_at: '2026-12-08T06:00:00Z', stale: false },
+    { component: 'python', refreshed_at: '2026-11-20T03:00:00Z', stale: true },
   ],
   windows_refreshed_at: '2026-11-20T03:00:00Z',
   windows_stale: true,
@@ -261,14 +266,20 @@ describe('Compliance tab', () => {
     expect(screen.getByRole('link', { name: 'History' })).toBeInTheDocument();
   });
 
-  it('rules show still supported for null dates and the stale warning', async () => {
+  it('rules show still supported for null dates and staleness per component', async () => {
     useCatalogHandlers();
     renderCompliance('/sbom/compliance/rules', ADMIN);
     expect(await screen.findByText('left-pad')).toBeInTheDocument();
     expect(screen.getByText('still supported')).toBeInTheDocument();
     expect(screen.getByText('2025-10-31')).toBeInTheDocument();
-    expect(screen.getByText('Support data is more than 7 days old')).toBeInTheDocument();
-    expect(screen.getByText(/Support data refreshed/)).toHaveTextContent('2026-11-20');
+
+    const python = screen.getByRole('table', { name: /python/ });
+    expect(within(python).getByText(/Refreshed/)).toHaveTextContent('2026-11-20');
+    expect(within(python).getByText('More than 7 days old')).toBeInTheDocument();
+
+    const node = screen.getByRole('table', { name: /node/ });
+    expect(within(node).getByText(/Refreshed/)).toHaveTextContent('2026-12-08');
+    expect(within(node).queryByText('More than 7 days old')).toBeNull();
   });
 
   it('non-admin sees no Approve/Dismiss/Remove/Add buttons', async () => {

@@ -4,7 +4,11 @@ import { Button } from '@/shared/components/ui/button';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
 import { AddLibraryDialog, RemoveLibraryDialog } from '../../components/LibraryDialogs';
 import { usePolicyCatalog } from '../../hooks/useSbom';
-import type { ProhibitedLibrary, SupportWindow } from '../../types/sbom';
+import type {
+  ProhibitedLibrary,
+  SupportWindow,
+  WindowComponentFreshness,
+} from '../../types/sbom';
 
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
@@ -20,6 +24,34 @@ function groupByComponent(windows: SupportWindow[]): [string, SupportWindow[]][]
 
 function HeaderCell({ children }: Readonly<{ children: string }>): JSX.Element {
   return <th className="px-3 py-2 font-medium">{children}</th>;
+}
+
+interface WindowCaptionProps {
+  readonly component: string;
+  readonly freshness: WindowComponentFreshness | undefined;
+}
+
+function WindowCaption({ component, freshness }: WindowCaptionProps): JSX.Element {
+  const refreshedAt = freshness?.refreshed_at ?? null;
+  return (
+    <caption className="px-3 py-2 text-left">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="font-mono font-medium">{component}</span>
+        <span className="text-sm font-normal text-muted-foreground">
+          Refreshed{' '}
+          <span className="font-mono tabular-nums text-foreground">
+            {refreshedAt ? formatDate(refreshedAt) : 'never'}
+          </span>
+        </span>
+        {freshness?.stale && (
+          <span className="inline-flex items-center gap-2 text-sm font-normal text-foreground">
+            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+            More than 7 days old
+          </span>
+        )}
+      </div>
+    </caption>
+  );
 }
 
 interface LibraryRowProps {
@@ -62,26 +94,11 @@ export default function ComplianceRules(): JSX.Element {
   }
   if (!catalog.data) return <LoadingSpinner />;
 
-  const { prohibited, windows, windows_refreshed_at: refreshedAt, windows_stale: stale } =
-    catalog.data;
+  const { prohibited, windows, window_components: freshness } = catalog.data;
+  const freshnessByComponent = new Map(freshness.map((f) => [f.component, f]));
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-        <span>
-          Support data refreshed{' '}
-          <span className="font-mono tabular-nums text-foreground">
-            {refreshedAt ? formatDate(refreshedAt) : 'never'}
-          </span>
-        </span>
-        {stale && (
-          <span className="inline-flex items-center gap-2 text-foreground">
-            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber-500" />
-            Support data is more than 7 days old
-          </span>
-        )}
-      </div>
-
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-medium">Prohibited libraries</h2>
@@ -127,7 +144,10 @@ export default function ComplianceRules(): JSX.Element {
         {groupByComponent(windows).map(([component, rows]) => (
           <div key={component} className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
-              <caption className="px-3 py-2 text-left font-mono font-medium">{component}</caption>
+              <WindowCaption
+                component={component}
+                freshness={freshnessByComponent.get(component)}
+              />
               <thead>
                 <tr className="border-b text-left text-muted-foreground">
                   <HeaderCell>Line</HeaderCell>

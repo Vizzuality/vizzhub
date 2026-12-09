@@ -948,6 +948,7 @@ export const handlers = [
     HttpResponse.json({
       prohibited: [],
       windows: [],
+      window_components: [],
       windows_refreshed_at: null,
       windows_stale: false,
     }),
