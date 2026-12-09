@@ -12,6 +12,7 @@ from app.modules.iso_docs.schemas.asset_inventory import (
     DeviceCreate,
     DeviceResponse,
     MovementResponse,
+    TransferRequest,
 )
 from app.modules.iso_docs.services import asset_inventory_service as service
 
@@ -49,3 +50,18 @@ async def get_device_history(
 )
 async def create_device(data: DeviceCreate, db: DBSession, user: IsoDocsEditor) -> DeviceResponse:
     return await service.create_device(db, data, UUID(user.user_id))
+
+
+@router.post(
+    "/devices/{row_id}/transfer",
+    responses={
+        400: {"description": "Unknown or inactive destination user"},
+        403: {"description": "ISO docs editor permission required"},
+        404: {"description": "Device or managed registry not found"},
+        409: {"description": "Transfer conflicts with the device state or movement history"},
+    },
+)
+async def transfer_device(
+    row_id: UUID, data: TransferRequest, db: DBSession, user: IsoDocsEditor
+) -> DeviceResponse:
+    return await service.transfer_device(db, row_id, data, UUID(user.user_id))

@@ -66,9 +66,16 @@ async def test_registry_resolution_survives_node_rename(client: AsyncClient, see
 async def test_devices_forbidden_for_non_editor_outside_visible_roots(
     db_session: AsyncSession, seeded: dict
 ):
+    previous = app.dependency_overrides.get(get_current_user)
     app.dependency_overrides[get_current_user] = _override_user(REGULAR_TOKEN)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        resp = await c.get(f"{BASE}/devices")
-        history = await c.get(f"{BASE}/devices/{seeded['rows']['AAA111'].id}/history")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.get(f"{BASE}/devices")
+            history = await c.get(f"{BASE}/devices/{seeded['rows']['AAA111'].id}/history")
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            app.dependency_overrides[get_current_user] = previous
     assert resp.status_code == 403
     assert history.status_code == 403

@@ -23,6 +23,7 @@ from app.modules.iso_docs.schemas.asset_inventory import (
     DeviceCreate,
     DeviceResponse,
     MovementResponse,
+    TransferRequest,
 )
 from app.modules.iso_docs.services.managed_registries import (
     ASSET_INVENTORY_WIDGET_KEY,
@@ -206,4 +207,101 @@ async def create_device(db: AsyncSession, data: DeviceCreate, user_id: UUID) -> 
     device = _device_from_row(device_row)
     if device is None:
         raise HTTPException(status_code=500, detail="Created device failed validation")
+    return device
+
+
+_GONE_STATUSES = {"Retired", "Sold", "Returned"}
+_END_STATUS = {"retired": "Retired", "sold": "Sold", "returned": "Returned"}
+
+
+async def _latest_movement_date(db: AsyncSession, node_id: UUID, serial: str) -> str | None:
+    dates = [
+        str(row.data["date"])
+        for row in await _rows(db, node_id)
+        if row.data.get("date") and normalize_serial(str(row.data.get("serial") or "")) == serial
+    ]
+    return max(dates) if dates else None
+
+
+async def transfer_device(
+    db: AsyncSession, row_id: UUID, data: TransferRequest, user_id: UUID
+) -> DeviceResponse:
+    equipments, movements = await resolve_registries(db)
+    device_row = await db.scalar(
+        select(RegistryRowDB).where(
+            RegistryRowDB.id == row_id, RegistryRowDB.node_id == equipments.id
+        )
+    )
+    if device_row is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    current: dict[str, Any] = dict(device_row.data)
+    status = current.get("status")
+    holder: str | None = current.get("user")
+    serial = normalize_serial(str(current.get("serial_number") or ""))
+    if status in _GONE_STATUSES:
+        raise HTTPException(status_code=409, detail=f"Device is already {status}")
+    if data.destination == "person" and data.to_user == holder:
+        raise HTTPException(status_code=409, detail="Device is already assigned to that user")
+    if data.destination == "storage" and status == "Stored":
+        raise HTTPException(status_code=409, detail="Device is already stored")
+    latest = await _latest_movement_date(db, movements.id, serial)
+    if latest is not None and data.date.isoformat() < latest:
+        raise HTTPException(
+            status_code=409, detail=f"Date is earlier than the latest movement ({latest})"
+        )
+    if data.to_user is not None:
+        await ensure_active_user_name(db, data.to_user)
+
+    from_user = holder if status == "Active" else None
+    if data.destination == "person":
+        movement_status = "Transferred" if status == "Active" else "Assigned"
+        current.update(
+            user=data.to_user,
+            status="Active",
+            entry_date=data.date.isoformat(),
+            delivery_doc=data.document,
+        )
+    elif data.destination == "storage":
+        movement_status = "Stored"
+        current.pop("user", None)
+        current["status"] = "Stored"
+    else:
+        movement_status = _END_STATUS[data.destination]
+        current.pop("user", None)
+        current.update(
+            status=movement_status,
+            return_date=data.date.isoformat(),
+            return_doc=data.document,
+        )
+
+    movement_data: dict[str, Any] = {
+        "date": data.date.isoformat(),
+        "from_user": from_user,
+        "to_user": data.to_user,
+        "serial": serial,
+        "status": movement_status,
+        "document": data.document,
+    }
+    device_row.data = {k: v for k, v in current.items() if v is not None}
+    device_row.updated_by_id = user_id
+    db.add(
+        RegistryRowDB(
+            node_id=movements.id,
+            row_index=await get_next_row_index(db, movements.id),
+            data={k: v for k, v in movement_data.items() if v is not None},
+            created_by_id=user_id,
+            updated_by_id=user_id,
+        )
+    )
+    await db.flush()
+    logger.info(
+        "asset_device_transferred",
+        row_id=str(row_id),
+        user_id=str(user_id),
+        destination=data.destination,
+    )
+    device = _device_from_row(device_row)
+    if device is None:
+        raise HTTPException(status_code=500, detail="Transferred device failed validation")
     return device

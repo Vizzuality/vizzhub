@@ -6,9 +6,10 @@ import datetime as dt
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 DeviceStatus = Literal["Active", "Stored", "Retired", "Sold", "Returned"]
+Destination = Literal["person", "storage", "retired", "sold", "returned"]
 MovementStatus = Literal["Assigned", "Transferred", "Stored", "Retired", "Sold", "Returned"]
 
 
@@ -45,3 +46,18 @@ class DeviceCreate(BaseModel):
     holder: str | None = None
     date: dt.date
     document: str | None = None
+
+
+class TransferRequest(BaseModel):
+    destination: Destination
+    to_user: str | None = None
+    date: dt.date
+    document: str | None = None
+
+    @model_validator(mode="after")
+    def _check_to_user(self) -> TransferRequest:
+        if self.destination == "person" and not self.to_user:
+            raise ValueError("to_user is required when destination is person")
+        if self.destination != "person" and self.to_user is not None:
+            raise ValueError("to_user is only allowed when destination is person")
+        return self
