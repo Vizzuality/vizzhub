@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Action, Can } from '@/core/permissions';
+import { Action, Can, usePermission } from '@/core/permissions';
 import { Button } from '@/shared/components/ui/button';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
 import { AddLibraryDialog, RemoveLibraryDialog } from '../../components/LibraryDialogs';
@@ -49,6 +49,7 @@ function LibraryRow({ library, onRemove }: LibraryRowProps): JSX.Element {
 
 export default function ComplianceRules(): JSX.Element {
   const catalog = usePolicyCatalog();
+  const isAdmin = usePermission(Action.ADMIN_USERS);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ProhibitedLibrary | null>(null);
 
@@ -111,7 +112,7 @@ export default function ComplianceRules(): JSX.Element {
               ))}
               {prohibited.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                  <td colSpan={isAdmin ? 7 : 6} className="px-3 py-6 text-center text-muted-foreground">
                     No prohibited libraries
                   </td>
                 </tr>

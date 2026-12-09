@@ -393,4 +393,37 @@ describe('Compliance tab', () => {
     expect(screen.getByText('system')).toBeInTheDocument();
     expect(screen.getByText('Support window added')).toBeInTheDocument();
   });
+
+  it('lists pending candidates first with status=all and requests status=all', async () => {
+    const seen: (string | null)[] = [];
+    server.use(
+      http.get('/api/sbom/policy/candidates', ({ request }) => {
+        seen.push(new URL(request.url).searchParams.get('status'));
+        return HttpResponse.json([
+          candidate({ id: 'd', name: 'decided-lib', status: 'dismissed' }),
+          candidate({ id: 'p', name: 'pending-lib' }),
+        ]);
+      }),
+    );
+    renderCompliance('/sbom/compliance/candidates?status=all', ADMIN);
+    const first = await screen.findByText('pending-lib');
+    const second = screen.getByText('decided-lib');
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(seen).toContain('all');
+    expect(screen.getByLabelText('Status')).toHaveValue('all');
+  });
+
+  it('defaults the candidates status filter to pending', async () => {
+    const seen: (string | null)[] = [];
+    server.use(
+      http.get('/api/sbom/policy/candidates', ({ request }) => {
+        seen.push(new URL(request.url).searchParams.get('status'));
+        return HttpResponse.json([]);
+      }),
+    );
+    renderCompliance('/sbom/compliance/candidates', ADMIN);
+    expect(await screen.findByText('No candidates')).toBeInTheDocument();
+    expect(screen.getByLabelText('Status')).toHaveValue('pending');
+    expect(new Set(seen)).toEqual(new Set(['pending']));
+  });
 });

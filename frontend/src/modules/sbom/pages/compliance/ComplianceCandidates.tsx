@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Action, Can } from '@/core/permissions';
+import { Action, Can, usePermission } from '@/core/permissions';
 import { Button } from '@/shared/components/ui/button';
 import { Label } from '@/shared/components/ui/label';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
@@ -21,6 +21,11 @@ const SIGNAL_DOT: Record<string, string> = {
 
 function parseStatus(value: string): CandidateStatus {
   return STATUS_OPTIONS.find((option) => option === value) ?? 'pending';
+}
+
+function pendingFirst(candidates: PolicyCandidate[]): PolicyCandidate[] {
+  const rank = (c: PolicyCandidate): number => (c.status === 'pending' ? 0 : 1);
+  return [...candidates].sort((a, b) => rank(a) - rank(b));
 }
 
 function SignalLine({ signal }: Readonly<{ signal: CandidateSignal }>): JSX.Element {
@@ -52,8 +57,8 @@ function CandidateRow({ candidate, onDecide }: RowProps): JSX.Element {
       </td>
       <td className="px-3 py-2">
         <ul className="space-y-1">
-          {candidate.signals.map((signal) => (
-            <SignalLine key={`${signal.kind}-${signal.detail ?? ''}`} signal={signal} />
+          {candidate.signals.map((signal, index) => (
+            <SignalLine key={`${signal.kind}-${signal.detail ?? ''}-${index}`} signal={signal} />
           ))}
         </ul>
       </td>
@@ -100,6 +105,7 @@ export default function ComplianceCandidates(): JSX.Element {
   const status = parseStatus(state.status);
   const candidates = usePolicyCandidates(status);
   const [target, setTarget] = useState<CandidateDecisionTarget | null>(null);
+  const isAdmin = usePermission(Action.ADMIN_USERS);
 
   return (
     <div className="space-y-3">
@@ -139,12 +145,12 @@ export default function ComplianceCandidates(): JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {candidates.data.map((candidate) => (
+              {pendingFirst(candidates.data).map((candidate) => (
                 <CandidateRow key={candidate.id} candidate={candidate} onDecide={setTarget} />
               ))}
               {candidates.data.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+                  <td colSpan={isAdmin ? 6 : 5} className="px-3 py-6 text-center text-muted-foreground">
                     No candidates
                   </td>
                 </tr>

@@ -54,8 +54,11 @@ export default function ComplianceHistory(): JSX.Element {
           </tr>
         </thead>
         <tbody>
-          {history.data.map((change) => (
-            <ChangeRow key={`${change.at}-${change.action}-${change.subject}`} change={change} />
+          {history.data.map((change, index) => (
+            <ChangeRow
+              key={`${change.at}-${change.action}-${change.subject}-${index}`}
+              change={change}
+            />
           ))}
           {history.data.length === 0 && (
             <tr>
