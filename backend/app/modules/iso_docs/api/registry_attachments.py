@@ -11,9 +11,14 @@ from sqlalchemy import select
 
 from app.core.api.deps import DBSession
 from app.modules.iso_docs.api.deps import IsoDocsEditor
+from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.registry_attachment import RegistryAttachmentDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.schemas.registry import AttachmentResponse
+from app.modules.iso_docs.services.managed_registries import (
+    MANAGED_DETAIL,
+    ensure_node_not_managed,
+)
 from app.modules.iso_docs.services.registry_attachment_service import (
     ALLOWED_CONTENT_TYPES,
     MAX_FILE_SIZE,
@@ -27,11 +32,18 @@ logger = structlog.get_logger()
 router = APIRouter()
 
 
+async def _ensure_node_id_not_managed(db: DBSession, node_id: UUID) -> None:
+    node = await db.scalar(select(IsoDocNodeDB).where(IsoDocNodeDB.id == node_id))
+    if node is not None:
+        await ensure_node_not_managed(db, node)
+
+
 @router.post(
     "/registries/{node_id}/rows/{row_id}/attachments",
     status_code=201,
     responses={
         404: {"description": "Row not found"},
+        409: {"description": MANAGED_DETAIL},
         400: {"description": "File type not allowed or file exceeds size limit"},
     },
 )
@@ -49,6 +61,7 @@ async def upload_row_attachment(
     row = result.scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Row not found")
+    await _ensure_node_id_not_managed(db, node_id)
 
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=400, detail="File type not allowed")
@@ -85,7 +98,10 @@ async def upload_row_attachment(
 
 @router.delete(
     "/registries/attachments/{attachment_id}",
-    responses={404: {"description": "Attachment not found"}},
+    responses={
+        404: {"description": "Attachment not found"},
+        409: {"description": MANAGED_DETAIL},
+    },
 )
 async def delete_row_attachment(attachment_id: UUID, db: DBSession, user: IsoDocsEditor) -> dict:
     result = await db.execute(
@@ -94,6 +110,7 @@ async def delete_row_attachment(attachment_id: UUID, db: DBSession, user: IsoDoc
     attachment = result.scalar_one_or_none()
     if not attachment:
         raise HTTPException(status_code=404, detail="Attachment not found")
+    await _ensure_node_id_not_managed(db, attachment.node_id)
 
     delete_attachment(attachment.s3_key)
     await db.delete(attachment)

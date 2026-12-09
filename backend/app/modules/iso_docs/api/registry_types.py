@@ -23,6 +23,10 @@ from app.modules.iso_docs.schemas.registry import (
     RegistryTypeResponse,
     RegistryTypeUpdate,
 )
+from app.modules.iso_docs.services.managed_registries import (
+    MANAGED_DETAIL,
+    ensure_type_not_managed,
+)
 
 logger = structlog.get_logger()
 
@@ -185,12 +189,13 @@ async def create_registry_type(
 
 @router.patch(
     "/registry-types/{type_id}",
-    responses={404: {"description": _NOT_FOUND}},
+    responses={404: {"description": _NOT_FOUND}, 409: {"description": MANAGED_DETAIL}},
 )
 async def update_registry_type(
     type_id: UUID, data: RegistryTypeUpdate, db: DBSession, user: IsoDocsEditor
 ) -> RegistryTypeResponse:
     rt = await _get_registry_type_or_404(db, type_id)
+    ensure_type_not_managed(rt)
     old_schema = list(rt.schema or [])
 
     update = data.model_dump(exclude_unset=True)
@@ -258,11 +263,14 @@ async def update_column_visibility(
     "/registry-types/{type_id}",
     responses={
         404: {"description": _NOT_FOUND},
-        409: {"description": "Cannot delete registry type while nodes reference it"},
+        409: {
+            "description": f"{MANAGED_DETAIL}, or nodes still reference the registry type",
+        },
     },
 )
 async def delete_registry_type(type_id: UUID, db: DBSession, user: IsoDocsEditor) -> dict:
     rt = await _get_registry_type_or_404(db, type_id)
+    ensure_type_not_managed(rt)
 
     nodes_count_result = await db.execute(
         select(func.count(IsoDocNodeDB.id)).where(IsoDocNodeDB.registry_type_id == type_id)

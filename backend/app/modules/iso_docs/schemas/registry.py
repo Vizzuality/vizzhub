@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.modules.iso_docs.services.managed_registries import is_managed_type_slug
 
 
 class FormulaSpec(BaseModel):
@@ -64,8 +66,14 @@ class RegistryTypeResponse(BaseModel):
     is_yearly: bool
     default_sort_key: str | None = None
     schema_: list[ColumnDef] = Field(alias="schema")
+    managed: bool = False
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def _flag_managed(self) -> RegistryTypeResponse:
+        self.managed = is_managed_type_slug(self.slug)
+        return self
 
 
 class RegistryRowCreate(BaseModel):

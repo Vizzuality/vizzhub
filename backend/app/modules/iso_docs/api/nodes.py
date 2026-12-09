@@ -21,6 +21,10 @@ from app.modules.iso_docs.schemas.node import (
     NodeUpdate,
     ReorderRequest,
 )
+from app.modules.iso_docs.services.managed_registries import (
+    MANAGED_DETAIL,
+    ensure_node_not_managed,
+)
 from app.modules.iso_docs.services.tree_service import (
     ensure_unique_slug,
     generate_slug,
@@ -133,7 +137,10 @@ async def create_node(data: NodeCreate, db: DBSession, user: IsoDocsEditor) -> N
     return NodeResponse.model_validate(node)
 
 
-@router.patch("/nodes/{node_id}", responses={404: {"description": "Node not found"}})
+@router.patch(
+    "/nodes/{node_id}",
+    responses={404: {"description": "Node not found"}, 409: {"description": MANAGED_DETAIL}},
+)
 async def update_node(
     node_id: UUID, data: NodeUpdate, db: DBSession, user: IsoDocsEditor
 ) -> NodeResponse:
@@ -143,6 +150,9 @@ async def update_node(
         raise HTTPException(status_code=404, detail="Node not found")
 
     update = data.model_dump(exclude_unset=True)
+
+    if "parent_id" in update:
+        await ensure_node_not_managed(db, node)
 
     if "parent_id" in update and update["parent_id"] != node.parent_id:
         new_parent = update["parent_id"]
@@ -169,12 +179,16 @@ async def update_node(
     return NodeResponse.model_validate(node)
 
 
-@router.delete("/nodes/{node_id}", responses={404: {"description": "Node not found"}})
+@router.delete(
+    "/nodes/{node_id}",
+    responses={404: {"description": "Node not found"}, 409: {"description": MANAGED_DETAIL}},
+)
 async def delete_node(node_id: UUID, db: DBSession, user: IsoDocsEditor) -> dict:
     result = await db.execute(select(IsoDocNodeDB).where(IsoDocNodeDB.id == node_id))
     node = result.scalar_one_or_none()
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
+    await ensure_node_not_managed(db, node)
 
     descendant_count = await _count_descendants(db, node_id)
     await db.delete(node)

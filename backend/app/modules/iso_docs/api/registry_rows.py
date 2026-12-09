@@ -38,6 +38,10 @@ from app.modules.iso_docs.services.drive_export_service import (
     DRIVE_TIMEOUT,
     DRIVE_UPLOAD_API,
 )
+from app.modules.iso_docs.services.managed_registries import (
+    MANAGED_DETAIL,
+    ensure_node_not_managed,
+)
 from app.modules.iso_docs.services.registry_attachment_service import (
     get_attachment_url,
 )
@@ -199,6 +203,7 @@ async def list_rows(
     responses={
         404: {"description": "Registry node or type not found"},
         400: {"description": "Year is required for yearly registries"},
+        409: {"description": MANAGED_DETAIL},
         422: {"description": "Row data validation failed"},
     },
 )
@@ -209,6 +214,7 @@ async def create_row(
     user: IsoDocsEditor,
 ) -> RegistryRowResponse:
     node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
     rt = await _get_registry_type(db, node.registry_type_id)
     schema = rt.schema if rt else []
 
@@ -243,6 +249,7 @@ async def create_row(
     "/registries/{node_id}/rows/{row_id}",
     responses={
         404: {"description": "Row not found"},
+        409: {"description": MANAGED_DETAIL},
         422: {"description": "Row data validation failed"},
     },
 )
@@ -254,6 +261,7 @@ async def update_row(
     user: IsoDocsEditor,
 ) -> RegistryRowResponse:
     node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
     rt = await _get_registry_type(db, node.registry_type_id)
     schema = rt.schema if rt else []
 
@@ -283,7 +291,7 @@ async def update_row(
 
 @router.delete(
     "/registries/{node_id}/rows/{row_id}",
-    responses={404: {"description": "Row not found"}},
+    responses={404: {"description": "Row not found"}, 409: {"description": MANAGED_DETAIL}},
 )
 async def delete_row(
     node_id: UUID,
@@ -291,7 +299,8 @@ async def delete_row(
     db: DBSession,
     user: IsoDocsEditor,
 ) -> dict:
-    await _get_registry_node(db, node_id)
+    node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
 
     result = await db.execute(
         select(RegistryRowDB).where(RegistryRowDB.id == row_id, RegistryRowDB.node_id == node_id)
@@ -308,7 +317,10 @@ async def delete_row(
 
 @router.put(
     "/registries/{node_id}/rows/reorder",
-    responses={404: {"description": "Registry node or row not found"}},
+    responses={
+        404: {"description": "Registry node or row not found"},
+        409: {"description": MANAGED_DETAIL},
+    },
 )
 async def reorder_rows(
     node_id: UUID,
@@ -316,7 +328,8 @@ async def reorder_rows(
     db: DBSession,
     user: IsoDocsEditor,
 ) -> dict:
-    await _get_registry_node(db, node_id)
+    node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
 
     result = await db.execute(
         select(RegistryRowDB).where(
@@ -449,6 +462,7 @@ def _parse_csv(text: str, columns: list[dict]) -> list[dict]:
     responses={
         404: {"description": "Registry node or type not found"},
         400: {"description": "Invalid CSV file or data"},
+        409: {"description": MANAGED_DETAIL},
     },
 )
 async def import_registry(
@@ -462,6 +476,7 @@ async def import_registry(
         raise HTTPException(status_code=400, detail="Only CSV files are accepted")
 
     node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
     rt = await _get_registry_type(db, node.registry_type_id)
     if rt is None:
         raise HTTPException(status_code=404, detail=_REGISTRY_TYPE_NOT_FOUND)
@@ -511,6 +526,7 @@ async def import_registry(
     responses={
         404: {"description": "Registry node or type not found"},
         400: {"description": "Invalid copy request"},
+        409: {"description": MANAGED_DETAIL},
     },
 )
 async def copy_year(
@@ -521,6 +537,7 @@ async def copy_year(
     target_year: Annotated[int, Query()],
 ) -> dict:
     node = await _get_registry_node(db, node_id)
+    await ensure_node_not_managed(db, node)
     rt = await _get_registry_type(db, node.registry_type_id)
 
     if rt and not rt.is_yearly:
