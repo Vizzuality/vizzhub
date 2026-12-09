@@ -174,6 +174,7 @@ describe('SbomCoverage', () => {
       staging_last_sbom_at: null,
       fidelity: null,
       open_findings: 0,
+      policy_checked: true,
     };
     const rows: CoverageRow[] = [
       {
@@ -202,6 +203,7 @@ describe('SbomCoverage', () => {
       staging_last_sbom_at: null,
       fidelity: null,
       open_findings: 0,
+      policy_checked: false,
     };
     const rows: CoverageRow[] = [
       { ...base, project_id: 'a', project_name: 'Alpha', status: 'ok' },
@@ -234,6 +236,7 @@ describe('SbomCoverage', () => {
       staging_last_sbom_at: null,
       fidelity: null,
       open_findings: 0,
+      policy_checked: true,
     };
     const rows: CoverageRow[] = [
       { ...base, project_id: 'a', project_name: 'Alpha', fidelity: 'approximated' },
@@ -257,6 +260,7 @@ describe('SbomCoverage fidelity filter', () => {
     staging_last_deploy_at: null,
     staging_last_sbom_at: null,
     open_findings: 0,
+      policy_checked: true,
   };
   const rows: CoverageRow[] = [
     { ...base, project_id: 'a', project_name: 'Alpha', fidelity: 'exact' },

@@ -96,6 +96,8 @@ class CoverageRow(BaseModel):
     fidelity: Fidelity | None
     # Open findings without an active exception, overdue included.
     open_findings: int
+    # False until the policy check has run on the project without failing.
+    policy_checked: bool
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -301,9 +303,17 @@ class PolicyProjectStatus(BaseModel):
     undetermined: list[dict[str, Any]]
 
 
+class PolicyUncheckedProject(BaseModel):
+    project_id: UUID
+    project_name: str
+    # no_repository: no GitHub repository linked yet; not_run: linked but not checked yet.
+    reason: Literal["no_repository", "not_run"]
+
+
 class PolicyRunStatus(BaseModel):
     last_run_at: datetime | None
     failed: list[PolicyProjectStatus]
+    not_checked: list[PolicyUncheckedProject]
 
 
 class ProjectPolicy(BaseModel):

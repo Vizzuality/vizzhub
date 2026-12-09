@@ -22,6 +22,7 @@ from app.modules.sbom.schemas import (
     PolicyFinding,
     PolicyProjectStatus,
     PolicyRunStatus,
+    PolicyUncheckedProject,
     ProjectPolicy,
 )
 from app.modules.sbom.scope import sbom_project_scope
@@ -144,8 +145,36 @@ async def run_status(db: AsyncSession) -> PolicyRunStatus:
         .order_by(ProjectDB.name)
     )
     return PolicyRunStatus(
-        last_run_at=last_run_at, failed=[_status_out(row, name) for row, name in failed.tuples()]
+        last_run_at=last_run_at,
+        failed=[_status_out(row, name) for row, name in failed.tuples()],
+        not_checked=await _not_checked(db),
     )
+
+
+async def _not_checked(db: AsyncSession) -> list[PolicyUncheckedProject]:
+    """Live projects the check has never covered: no repository linked, or not run yet."""
+    rows = await db.execute(
+        select(ProjectDB.id, ProjectDB.name, ProjectDB.github_repo)
+        .outerjoin(SbomPolicyProjectStatusDB, SbomPolicyProjectStatusDB.project_id == ProjectDB.id)
+        .where(sbom_project_scope(), SbomPolicyProjectStatusDB.project_id.is_(None))
+        .order_by(ProjectDB.name)
+    )
+    return [
+        PolicyUncheckedProject(
+            project_id=project_id,
+            project_name=name,
+            reason="not_run" if repo else "no_repository",
+        )
+        for project_id, name, repo in rows.tuples()
+    ]
+
+
+async def checked_project_ids(db: AsyncSession) -> set[UUID]:
+    """Projects whose last policy check ran without failing."""
+    rows = await db.execute(
+        select(SbomPolicyProjectStatusDB.project_id).where(SbomPolicyProjectStatusDB.ok.is_(True))
+    )
+    return set(rows.scalars())
 
 
 async def open_findings_by_project(db: AsyncSession, now: datetime) -> Counter[UUID]:

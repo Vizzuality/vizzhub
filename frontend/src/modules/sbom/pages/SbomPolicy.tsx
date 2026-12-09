@@ -11,7 +11,13 @@ import type {
   PolicyRule,
   PolicySource,
   PolicyStatus,
+  PolicyUncheckedProject,
 } from '../types/sbom';
+
+const UNCHECKED_REASON: Record<PolicyUncheckedProject['reason'], string> = {
+  no_repository: 'no repository linked',
+  not_run: 'not run yet',
+};
 
 const urlSchema = {
   status: { defaultValue: 'all' },
@@ -107,6 +113,7 @@ export default function SbomPolicy(): JSX.Element {
 
   const projects = coverage.data ?? [];
   const failed = runStatus.data?.failed ?? [];
+  const notChecked = runStatus.data?.not_checked ?? [];
   const lastRun = runStatus.data?.last_run_at;
 
   return (
@@ -121,6 +128,18 @@ export default function SbomPolicy(): JSX.Element {
         <span className="font-mono tabular-nums text-foreground">{failed.length}</span>
         {failed.length > 0 && (
           <span className="ml-1">({failed.map((p) => p.project_name).join(', ')})</span>
+        )}
+        {' · '}
+        Not checked:{' '}
+        <span className="font-mono tabular-nums text-foreground">{notChecked.length}</span>
+        {notChecked.length > 0 && (
+          <span className="ml-1">
+            (
+            {notChecked
+              .map((p) => `${p.project_name} (${UNCHECKED_REASON[p.reason]})`)
+              .join(', ')}
+            )
+          </span>
         )}
       </p>
       <div className="flex flex-wrap items-center gap-3">

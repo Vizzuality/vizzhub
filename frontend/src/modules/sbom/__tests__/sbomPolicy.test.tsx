@@ -28,7 +28,11 @@ function finding(overrides: Partial<PolicyFinding> = {}): PolicyFinding {
   };
 }
 
-const RUN_STATUS: PolicyRunStatus = { last_run_at: '2026-12-08T03:00:00Z', failed: [] };
+const RUN_STATUS: PolicyRunStatus = {
+  last_run_at: '2026-12-08T03:00:00Z',
+  failed: [],
+  not_checked: [],
+};
 
 function LocationProbe(): JSX.Element {
   const location = useLocation();
@@ -48,6 +52,24 @@ function renderWithProviders(ui: JSX.Element, path: string): void {
 }
 
 describe('SbomPolicy', () => {
+  it('lists live projects the check did not cover, with the reason', async () => {
+    server.use(
+      http.get('/api/sbom/policy/findings', () => HttpResponse.json([])),
+      http.get('/api/sbom/policy/status', () =>
+        HttpResponse.json({
+          ...RUN_STATUS,
+          not_checked: [
+            { project_id: 'p2', project_name: 'Beta', reason: 'no_repository' },
+            { project_id: 'p3', project_name: 'Gamma', reason: 'not_run' },
+          ],
+        }),
+      ),
+    );
+    renderWithProviders(<SbomPolicy />, '/sbom/policy');
+    expect(await screen.findByText(/Beta \(no repository linked\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Gamma \(not run yet\)/)).toBeInTheDocument();
+  });
+
   it('renders findings with an overdue status dot and text', async () => {
     server.use(
       http.get('/api/sbom/policy/findings', () => HttpResponse.json([finding()])),
@@ -99,16 +121,21 @@ describe('SbomCoverage open findings', () => {
       fidelity: null,
     };
     const rows: CoverageRow[] = [
-      { ...base, project_id: 'a', project_name: 'Alpha', open_findings: 2 },
-      { ...base, project_id: 'b', project_name: 'Beta', open_findings: 0 },
+      { ...base, project_id: 'a', project_name: 'Alpha', open_findings: 2, policy_checked: true },
+      { ...base, project_id: 'b', project_name: 'Beta', open_findings: 0, policy_checked: true },
+      { ...base, project_id: 'c', project_name: 'Gamma', open_findings: 0, policy_checked: false },
     ];
     server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
     renderWithProviders(<SbomCoverage />, '/sbom/coverage');
-    expect(await screen.findByRole('columnheader', { name: 'Open findings' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '2' })).toHaveAttribute(
+    expect(await screen.findByRole('columnheader', { name: 'Policy' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'SBOM' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '2 open' })).toHaveAttribute(
       'href',
       '/sbom/policy?project_id=a',
     );
-    expect(screen.queryByRole('link', { name: '0' })).not.toBeInTheDocument();
+    const beta = screen.getByRole('row', { name: /Beta/ });
+    expect(within(beta).getAllByText('ok')).toHaveLength(2);
+    const gamma = screen.getByRole('row', { name: /Gamma/ });
+    expect(within(gamma).getByText('not checked')).toBeInTheDocument();
   });
 });

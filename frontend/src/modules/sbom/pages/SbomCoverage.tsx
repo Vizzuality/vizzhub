@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
 import { FidelityStatus } from '../components/FidelityStatus';
 import { useSbomCoverage } from '../hooks/useSbom';
-import type { CoverageStatus, Fidelity } from '../types/sbom';
+import type { CoverageRow, CoverageStatus, Fidelity } from '../types/sbom';
 
 const FIDELITY_FILTERS: readonly Fidelity[] = ['exact', 'rebuilt', 'approximated'];
 const urlSchema = { fidelity: { defaultValue: 'all' } };
@@ -27,6 +27,34 @@ function StatusDot({ status }: Readonly<{ status: CoverageStatus }>): JSX.Elemen
     <span className="inline-flex items-center gap-2 text-foreground">
       <span className={cn('inline-block h-2 w-2 shrink-0 rounded-full', style.dot)} />
       {style.label}
+    </span>
+  );
+}
+
+function PolicyCell({ row }: Readonly<{ row: CoverageRow }>): JSX.Element {
+  if (row.open_findings > 0) {
+    return (
+      <span className="inline-flex items-center gap-2 text-foreground">
+        <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" />
+        <Link
+          to={`/sbom/policy?project_id=${row.project_id}`}
+          className="whitespace-nowrap underline-offset-2 hover:underline"
+        >
+          {row.open_findings} open
+        </Link>
+      </span>
+    );
+  }
+  const checked = row.policy_checked;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-foreground">
+      <span
+        className={cn(
+          'inline-block h-2 w-2 shrink-0 rounded-full',
+          checked ? 'bg-green-500' : 'bg-muted-foreground',
+        )}
+      />
+      {checked ? 'ok' : 'not checked'}
     </span>
   );
 }
@@ -74,10 +102,10 @@ export default function SbomCoverage(): JSX.Element {
               <th className="px-3 py-2 font-medium">Repository</th>
               <th className="px-3 py-2 font-medium">Last deploy</th>
               <th className="px-3 py-2 font-medium">Last SBOM</th>
-              <th className="px-3 py-2 font-medium">Status</th>
+              <th className="px-3 py-2 font-medium">SBOM</th>
               <th className="px-3 py-2 font-medium">Fidelity</th>
               <th className="px-3 py-2 font-medium">Staging</th>
-              <th className="px-3 py-2 font-medium">Open findings</th>
+              <th className="px-3 py-2 font-medium">Policy</th>
             </tr>
           </thead>
           <tbody>
@@ -125,17 +153,8 @@ export default function SbomCoverage(): JSX.Element {
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2 font-mono tabular-nums">
-                    {row.open_findings > 0 ? (
-                      <Link
-                        to={`/sbom/policy?project_id=${row.project_id}`}
-                        className="underline-offset-2 hover:underline"
-                      >
-                        {row.open_findings}
-                      </Link>
-                    ) : (
-                      <span className="text-muted-foreground">0</span>
-                    )}
+                  <td className="px-3 py-2">
+                    <PolicyCell row={row} />
                   </td>
                 </tr>
               );

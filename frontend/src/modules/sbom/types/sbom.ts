@@ -87,6 +87,7 @@ export interface CoverageRow {
   staging_last_sbom_at: string | null;
   fidelity: Fidelity | null;
   open_findings: number;
+  policy_checked: boolean;
 }
 
 export interface PlatformService {
@@ -201,9 +202,16 @@ export interface PolicyProjectStatus {
   undetermined: PolicyUndetermined[];
 }
 
+export interface PolicyUncheckedProject {
+  project_id: string;
+  project_name: string;
+  reason: 'no_repository' | 'not_run';
+}
+
 export interface PolicyRunStatus {
   last_run_at: string | null;
   failed: PolicyProjectStatus[];
+  not_checked: PolicyUncheckedProject[];
 }
 
 export interface ProjectPolicy {

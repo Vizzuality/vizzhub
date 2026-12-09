@@ -15,7 +15,7 @@ from app.modules.sbom.models import (
     SbomDocumentProjectDB,
     SbomRepositoryDB,
 )
-from app.modules.sbom.policy.read_service import open_findings_by_project
+from app.modules.sbom.policy.read_service import checked_project_ids, open_findings_by_project
 from app.modules.sbom.schemas import CoverageRow, Fidelity
 from app.modules.sbom.scope import sbom_project_scope
 from app.modules.sbom.services.environments import (
@@ -127,6 +127,7 @@ def _build_row(
     last_event: dict[tuple[str, EnvironmentKind], SbomDeployEventDB],
     fidelity: dict[UUID, Fidelity],
     open_findings: Counter[UUID],
+    checked: set[UUID],
 ) -> CoverageRow:
     repo_name = project.github_repo or ""
     key = repo_name.lower()
@@ -150,6 +151,7 @@ def _build_row(
         staging_last_sbom_at=staging_sbom,
         fidelity=fidelity.get(project.id),
         open_findings=open_findings[project.id],
+        policy_checked=project.id in checked,
     )
 
 
@@ -162,7 +164,8 @@ async def get_coverage(db: AsyncSession) -> list[CoverageRow]:
     last_event = await _load_last_events(db)
     fidelity = await _load_fidelity(db)
     open_findings = await open_findings_by_project(db, datetime.now(UTC))
+    checked = await checked_project_ids(db)
     return [
-        _build_row(p, by_name, by_previous, last_sbom, last_event, fidelity, open_findings)
+        _build_row(p, by_name, by_previous, last_sbom, last_event, fidelity, open_findings, checked)
         for p in projects
     ]

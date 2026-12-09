@@ -410,3 +410,65 @@ async def test_stored_upcoming_past_effective_date_reads_open_and_counts(
     ] == ["node"]
     [row] = (await client.get("/api/sbom/coverage")).json()
     assert row["open_findings"] == 1
+
+
+def _status_row(project: ProjectDB, *, ok: bool) -> SbomPolicyProjectStatusDB:
+    return SbomPolicyProjectStatusDB(
+        project_id=project.id,
+        last_run_at=datetime.now(UTC),
+        ok=ok,
+        error=None if ok else "dependency graph unavailable (404)",
+        undetermined=[],
+    )
+
+
+@pytest.mark.asyncio
+async def test_status_lists_live_projects_the_check_did_not_cover(
+    client: AsyncClient, db_session: AsyncSession, login: Login, project: ProjectDB
+) -> None:
+    pending = ProjectDB(name="pending", code="PND", status=ProjectStatus.LIVE.value)
+    never = ProjectDB(
+        name="never", code="NVR", status=ProjectStatus.LIVE.value, github_repo="acme/never"
+    )
+    failed = ProjectDB(
+        name="broken", code="BRK", status=ProjectStatus.LIVE.value, github_repo="acme/broken"
+    )
+    finished = ProjectDB(name="old", code="OLD", status=ProjectStatus.FINISHED.value)
+    db_session.add_all([pending, never, failed, finished])
+    await db_session.flush()
+    db_session.add_all([_status_row(project, ok=True), _status_row(failed, ok=False)])
+    await db_session.flush()
+    await login("user")
+
+    body = (await client.get("/api/sbom/policy/status")).json()
+
+    assert [(p["project_name"], p["reason"]) for p in body["not_checked"]] == [
+        ("never", "not_run"),
+        ("pending", "no_repository"),
+    ]
+    assert [p["project_name"] for p in body["failed"]] == ["broken"]
+
+
+@pytest.mark.asyncio
+async def test_coverage_marks_projects_without_a_successful_check(
+    client: AsyncClient, db_session: AsyncSession, login: Login, project: ProjectDB
+) -> None:
+    never = ProjectDB(
+        name="never", code="NVR", status=ProjectStatus.LIVE.value, github_repo="acme/never"
+    )
+    failed = ProjectDB(
+        name="broken", code="BRK", status=ProjectStatus.LIVE.value, github_repo="acme/broken"
+    )
+    db_session.add_all([never, failed])
+    await db_session.flush()
+    db_session.add_all([_status_row(project, ok=True), _status_row(failed, ok=False)])
+    await db_session.flush()
+    await login("user")
+
+    rows = (await client.get("/api/sbom/coverage")).json()
+
+    assert {r["project_name"]: r["policy_checked"] for r in rows} == {
+        "widget": True,
+        "never": False,
+        "broken": False,
+    }
