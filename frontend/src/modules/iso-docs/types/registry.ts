@@ -33,6 +33,7 @@ export interface RegistryType {
   schema: ColumnDef[];
   created_at: string;
   updated_at: string;
+  managed: boolean;
 }
 
 export interface RegistryTypeCreate {

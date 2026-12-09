@@ -335,5 +335,8 @@ export const queryKeys = {
       ['iso-docs', 'notes', 'node', nodeId] as const,
     allNotes: (includeDone: boolean) =>
       ['iso-docs', 'notes', 'admin', includeDone] as const,
+    assetDevices: ['iso-docs', 'asset-devices'] as const,
+    assetDeviceHistory: (rowId: string) =>
+      ['iso-docs', 'asset-devices', rowId, 'history'] as const,
   },
 } as const;

@@ -198,8 +198,11 @@ function GuidanceLightbox({ content, onClose }: { readonly content: string; read
   );
 }
 
-export function RegistryView({ nodeId, registryTypeId, isEditor, headerSlot }: RegistryViewProps): JSX.Element {
+export function RegistryView({ nodeId, registryTypeId, isEditor: canEdit, headerSlot }: RegistryViewProps): JSX.Element {
   const { data: registryType } = useRegistryType(registryTypeId);
+  // Managed registries are written only through their widget, so the raw table is read-only.
+  const isManaged = registryType?.managed ?? false;
+  const isEditor = canEdit && !isManaged;
   const { data: metadata } = useIsoDocMetadata(nodeId);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [yearInitialized, setYearInitialized] = useState(false);
@@ -401,6 +404,12 @@ export function RegistryView({ nodeId, registryTypeId, isEditor, headerSlot }: R
     <div className="flex flex-col flex-1 min-h-0 gap-4" data-registry-view>
       <div className="space-y-4 shrink-0">
         {headerSlot}
+        {isManaged && (
+          <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-print-hide>
+            <Info className="h-3.5 w-3.5 shrink-0" />
+            Managed from Asset Inventory - Devices
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2 flex-wrap" data-registry-toolbar>
         <div className="flex items-center gap-3">
           {isYearly && (

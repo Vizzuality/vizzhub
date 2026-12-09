@@ -19,6 +19,7 @@ const EXISTING: RegistryType = {
   schema: SCHEMA,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  managed: false,
 };
 
 function renderDialog(registryType: RegistryType | null = null): { onSave: ReturnType<typeof vi.fn> } {
