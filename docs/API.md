@@ -1274,6 +1274,23 @@ any other change (overdue findings also to the leadership channel).
 
 ---
 
+## ISO Docs: Asset Inventory
+
+Device inventory widget over two managed registries (`asset-inventory-equipments`, `asset-inventory-movements`). Those registries are written only through these endpoints: the generic registry row, import, copy-year, attachment and registry-type writes, moving or deleting their nodes (or any ancestor of them) and creating a second node for either type or for the widget all answer `409` with `This registry is managed from the Asset Inventory - Devices page`. Reads and exports keep working.
+
+Base path `/api/iso-docs/asset-inventory`. Reads need ISO docs edit permission or read access to the widget node; writes need `iso_docs:edit`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/devices` | Every device with `holder`, `status` (`Active`, `Stored`, `Retired`, `Sold`, `Returned`), dates, documents and owner. Rows that fail validation are skipped and logged. `403` / `404` widget or registry not found. |
+| GET | `/devices/{row_id}/history` | Movements of the device (matched by serial), oldest first: `date`, `from_user`, `to_user`, `status` (`Assigned`, `Transferred`, `Stored`, `Retired`, `Sold`, `Returned`), `document`. `403` / `404`. |
+| GET | `/people` | `iso_docs:edit`. Sorted display names of active users (first + last name, else name, else email): the values `holder` and `to_user` accept. |
+| POST | `/devices` | Body `equipment_name`, `serial_number`, `asset_owner`, `date` (required), `description`, `model`, `holder`, `document`. Creates the device (`Active` with a holder, else `Stored`) and its first movement. Serials are trimmed and upper-cased. `201`; `400` unknown or inactive holder; `409` serial already registered. |
+| POST | `/devices/{row_id}/transfer` | Body `destination` (`person`, `storage`, `retired`, `sold`, `returned`), `to_user` (only and required for `person`), `date`, `document`. Updates the device and appends a movement atomically. `400` unknown user; `404`; `409` device already gone, same holder, already stored, or date before the latest movement. |
+| PATCH | `/devices/{row_id}` | Partial update of `equipment_name`, `description`, `model`, `asset_owner`, `serial_number` (other fields rejected with `400`). A serial change is carried over to the device's movements. `404`; `409` serial already registered. |
+
+---
+
 ## Internal API (service credentials)
 
 Read-only endpoints for machine callers (the Cerebro agent platform) under `/api/internal`.

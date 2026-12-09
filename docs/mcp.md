@@ -959,6 +959,8 @@ All write operations go through a human-in-the-loop command queue. Tools enqueue
 | `iso_update_registry_row` | `iso_docs:edit` | Update fields in a registry row |
 | `iso_delete_registry_row` | `iso_docs:edit` | Delete a registry row |
 
+The asset inventory registries (`asset-inventory-equipments`, `asset-inventory-movements`) and their widget node are managed by the Asset Inventory - Devices widget: row writes on them, and moving or deleting their nodes, are rejected. They stay readable through `iso_get_registry_rows`.
+
 ### Playbook Write Tools (4)
 
 | Tool | Permission | Description |
