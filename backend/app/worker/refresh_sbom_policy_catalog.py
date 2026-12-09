@@ -74,30 +74,45 @@ async def _notify(db: AsyncSession, candidates: list[SbomPolicyCandidateDB]) -> 
 
 async def _windows_step(
     db: AsyncSession, client: httpx.AsyncClient, now: datetime
-) -> WindowRefreshResult:
+) -> tuple[WindowRefreshResult, str | None]:
+    """Run the windows step; the second item names the exception when the step failed."""
     try:
         result = await refresh_support_windows(db, client, now)
         await db.commit()
-        return result
+        return result, None
     except Exception as exc:
         await db.rollback()
         logger.error("sbom_catalog_refresh_failed", step="windows", error_type=type(exc).__name__)
-        return WindowRefreshResult()
+        return WindowRefreshResult(), type(exc).__name__
 
 
 async def _candidates_step(
     db: AsyncSession, client: httpx.AsyncClient, now: datetime
-) -> list[SbomPolicyCandidateDB]:
+) -> tuple[list[SbomPolicyCandidateDB], str | None]:
+    """Run the candidates step; the second item names the exception when the step failed."""
     try:
         found = await detect_candidates(db, client, now)
         await db.commit()
-        return found
+        return found, None
     except Exception as exc:
         await db.rollback()
         logger.error(
             "sbom_catalog_refresh_failed", step="candidates", error_type=type(exc).__name__
         )
-        return []
+        return [], type(exc).__name__
+
+
+def _error_message(
+    windows: WindowRefreshResult, windows_error: str | None, candidates_error: str | None
+) -> str | None:
+    parts: list[str] = []
+    if windows_error:
+        parts.append(f"windows: {windows_error}")
+    elif windows.failed_components:
+        parts.append("windows: " + ", ".join(f"{c} failed" for c in windows.failed_components))
+    if candidates_error:
+        parts.append(f"candidates: {candidates_error}")
+    return "; ".join(parts) or None
 
 
 async def refresh_sbom_policy_catalog(ctx: dict) -> dict[str, Any]:
@@ -108,8 +123,8 @@ async def refresh_sbom_policy_catalog(ctx: dict) -> dict[str, Any]:
     try:
         now = datetime.now(UTC)
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as client:
-            windows = await _windows_step(db, client, now)
-            candidates = await _candidates_step(db, client, now)
+            windows, windows_error = await _windows_step(db, client, now)
+            candidates, candidates_error = await _candidates_step(db, client, now)
 
         alerts_sent = 0
         try:
@@ -118,8 +133,22 @@ async def refresh_sbom_policy_catalog(ctx: dict) -> dict[str, Any]:
             await db.rollback()
             logger.error("sbom_candidate_notify_failed", error_type=type(exc).__name__)
 
+        error_message = _error_message(windows, windows_error, candidates_error)
         await db.refresh(job_run)
         job_run.alerts_sent = alerts_sent
+        summary: dict[str, Any] = {
+            "job_run_id": job_run.id,
+            "windows_added": windows.added,
+            "windows_changed": windows.changed,
+            "failed_components": windows.failed_components,
+            "new_candidates": len(candidates),
+            "alerts_sent": alerts_sent,
+        }
+        if windows_error or candidates_error:
+            await complete_with_error(db, job_run, error_message or "")
+            return {**summary, "status": "error", "error": error_message}
+
+        job_run.error_message = error_message
         await complete_job_run(db, job_run)
         logger.info(
             "job_completed",
@@ -129,16 +158,9 @@ async def refresh_sbom_policy_catalog(ctx: dict) -> dict[str, Any]:
             failed_components=len(windows.failed_components),
             new_candidates=len(candidates),
             alerts_sent=alerts_sent,
+            error=error_message,
         )
-        return {
-            "status": "completed",
-            "job_run_id": job_run.id,
-            "windows_added": windows.added,
-            "windows_changed": windows.changed,
-            "failed_components": windows.failed_components,
-            "new_candidates": len(candidates),
-            "alerts_sent": alerts_sent,
-        }
+        return {**summary, "status": "completed", "error": error_message}
     except Exception as e:
         logger.exception("job_failed", job_name=JOB_NAME)
         await db.rollback()

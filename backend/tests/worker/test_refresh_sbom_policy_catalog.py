@@ -5,8 +5,10 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.notifications.models.slack import ScheduledJobRunDB
 from app.modules.notifications.public import AlertDefinitionDB, MessageTemplateDB
 from app.modules.sbom.models.policy_catalog import SbomPolicyCandidateDB
 from app.modules.sbom.policy.window_refresh import WindowRefreshResult
@@ -56,6 +58,7 @@ def _patch(
     candidates: list[SbomPolicyCandidateDB] | Exception,
     windows: WindowRefreshResult | Exception | None = None,
     channel: str | None = "CLEAD",
+    slack_response: dict[str, Any] | None = None,
 ) -> list[tuple[str, str]]:
     calls: dict[str, int] = {"windows": 0, "candidates": 0}
     sent: list[tuple[str, str]] = []
@@ -84,7 +87,7 @@ def _patch(
 
     async def send(bot_token: str, channel_id: str, message: str, **kw: Any) -> dict[str, Any]:
         sent.append((channel_id, message))
-        return {"ok": True}
+        return slack_response or {"ok": True}
 
     monkeypatch.setattr(job, "refresh_support_windows", fake_windows)
     monkeypatch.setattr(job, "detect_candidates", fake_candidates)
@@ -95,9 +98,18 @@ def _patch(
     return sent
 
 
+async def _job_run(db: AsyncSession) -> ScheduledJobRunDB:
+    db.expire_all()
+    return (
+        await db.execute(
+            select(ScheduledJobRunDB).where(ScheduledJobRunDB.job_name == job.JOB_NAME)
+        )
+    ).scalar_one()
+
+
 @pytest.mark.asyncio
 async def test_job_runs_both_steps_when_one_fails(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     sent = _patch(monkeypatch, [_candidate("crypto-js")], windows=RuntimeError("boom"))
     calls = sent.pop(0)[1]
@@ -105,16 +117,25 @@ async def test_job_runs_both_steps_when_one_fails(
 
     result = await job.refresh_sbom_policy_catalog({"db": db_session})
 
-    assert result["status"] == "completed"
+    assert result["status"] == "error"
+    assert result["error"] == "windows: RuntimeError"
     assert calls == {"windows": 1, "candidates": 1}
     assert result["windows_added"] == 0
     assert result["new_candidates"] == 1
     assert len(sent) == 1
+    assert "sbom_catalog_refresh_failed" in caplog.text
+    run = await _job_run(db_session)
+    assert (run.status, run.error_message, run.alerts_sent) == (
+        "error",
+        "windows: RuntimeError",
+        1,
+    )
+    assert run.completed_at is not None
 
 
 @pytest.mark.asyncio
 async def test_job_survives_candidate_failure(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     sent = _patch(monkeypatch, RuntimeError("boom"))
     sent.pop(0)
@@ -122,10 +143,65 @@ async def test_job_survives_candidate_failure(
 
     result = await job.refresh_sbom_policy_catalog({"db": db_session})
 
+    assert result["status"] == "error"
     assert result["windows_added"] == 1
     assert result["windows_changed"] == 2
     assert result["new_candidates"] == 0
     assert sent == []
+    assert "sbom_catalog_refresh_failed" in caplog.text
+    run = await _job_run(db_session)
+    assert (run.status, run.error_message) == ("error", "candidates: RuntimeError")
+
+
+@pytest.mark.asyncio
+async def test_failed_components_are_recorded_on_a_completed_run(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = WindowRefreshResult(added=1, failed_components=["alpine", "debian"])
+    sent = _patch(monkeypatch, [], windows=windows)
+    sent.pop(0)
+
+    result = await job.refresh_sbom_policy_catalog({"db": db_session})
+
+    assert result["status"] == "completed"
+    assert result["failed_components"] == ["alpine", "debian"]
+    run = await _job_run(db_session)
+    assert (run.status, run.error_message) == (
+        "completed",
+        "windows: alpine failed, debian failed",
+    )
+
+
+@pytest.mark.asyncio
+async def test_clean_run_has_no_error_message(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _patch(monkeypatch, [])
+    sent.pop(0)
+
+    result = await job.refresh_sbom_policy_catalog({"db": db_session})
+
+    assert result["status"] == "completed"
+    run = await _job_run(db_session)
+    assert (run.status, run.error_message) == ("completed", None)
+
+
+@pytest.mark.asyncio
+async def test_slack_rejection_logs_and_counts_nothing(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    sent = _patch(
+        monkeypatch, [_candidate("crypto-js")], slack_response={"ok": False, "error": "nope"}
+    )
+    sent.pop(0)
+    await _alert(db_session)
+
+    result = await job.refresh_sbom_policy_catalog({"db": db_session})
+
+    assert result["alerts_sent"] == 0
+    assert len(sent) == 1
+    assert "alert_send_failed" in caplog.text
+    assert (await _job_run(db_session)).alerts_sent == 0
 
 
 @pytest.mark.asyncio
