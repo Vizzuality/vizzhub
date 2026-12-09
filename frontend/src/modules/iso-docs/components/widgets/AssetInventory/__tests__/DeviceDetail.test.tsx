@@ -19,6 +19,22 @@ const MOVEMENTS: MovementResponse[] = [
     status: 'Transferred',
     document: 'javascript:alert(1)',
   },
+  {
+    row_id: 'm-3',
+    date: '2025-09-01',
+    from_user: 'Bob Jones',
+    to_user: null,
+    status: 'Stored',
+    document: null,
+  },
+  {
+    row_id: 'm-4',
+    date: '2025-10-01',
+    from_user: null,
+    to_user: 'Carol White',
+    status: 'Assigned',
+    document: null,
+  },
 ];
 
 vi.mock('../../../../hooks/useAssetInventory', () => ({
@@ -51,5 +67,14 @@ describe('DeviceDetail', () => {
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', 'https://docs.example.com/delivery');
     expect(screen.getByText('javascript:alert(1)').closest('a')).toBeNull();
+  });
+
+  it('labels the sender of an unsent Assigned movement New first, Storage afterwards', () => {
+    render(<DeviceDetail device={DEVICE} isEditor={false} onOpenChange={vi.fn()} />);
+
+    const items = screen.getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('New → Alice Smith · Assigned');
+    expect(items[2]).toHaveTextContent('Bob Jones → Storage · Stored');
+    expect(items[3]).toHaveTextContent('Storage → Carol White · Assigned');
   });
 });

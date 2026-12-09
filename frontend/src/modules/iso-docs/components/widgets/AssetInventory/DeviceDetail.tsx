@@ -53,6 +53,13 @@ function movementTarget(movement: MovementResponse): string {
   return movement.status === 'Stored' ? 'Storage' : movement.status;
 }
 
+// The first movement without a sender is the device entering the inventory; any later one
+// without a sender comes out of storage (Storage → person is also recorded as Assigned).
+function movementSource(movement: MovementResponse, index: number): string {
+  if (movement.from_user) return movement.from_user;
+  return index === 0 ? 'New' : 'Storage';
+}
+
 interface HistoryListProps {
   readonly rowId: string;
 }
@@ -66,13 +73,13 @@ function HistoryList({ rowId }: HistoryListProps): JSX.Element {
   }
   return (
     <ol className="space-y-2">
-      {movements.map((movement) => (
+      {movements.map((movement, index) => (
         <li key={movement.row_id} className="flex items-baseline gap-3 text-sm">
           <span className="font-mono tabular-nums text-muted-foreground shrink-0">
             {movement.date}
           </span>
           <span className="flex-1">
-            <span className="text-muted-foreground">{movement.from_user ?? 'Storage'}</span>
+            <span className="text-muted-foreground">{movementSource(movement, index)}</span>
             {' → '}
             {movementTarget(movement)}
             <span className="text-muted-foreground"> · {movement.status}</span>
