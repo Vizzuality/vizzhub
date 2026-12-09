@@ -10,9 +10,11 @@ same logic inside a transaction and rolls it back.
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import os
 import sys
+import unicodedata
 from typing import Any
 
 import asyncpg
@@ -22,14 +24,34 @@ MOVEMENTS_SLUG = "asset-inventory-movements"
 WIDGET_KEY = "asset_inventory"
 WIDGET_TITLE = "Asset Inventory - Devices"
 WIDGET_SLUG = "asset-inventory-devices"
-STORAGE_PLACEHOLDER = "almacén"
+STORAGE_PLACEHOLDER = unicodedata.normalize("NFC", "almacén")
+DEVICE_STATUSES = ["Active", "Stored", "Retired", "Sold", "Returned"]
+MOVEMENT_STATUSES = ["Assigned", "Transferred", "Stored", "Retired", "Sold", "Returned"]
 STATUS_COLUMN: dict[str, Any] = {
     "key": "status",
     "label": "Status",
     "type": "select",
     "required": True,
-    "options": ["Active", "Stored", "Retired", "Sold", "Returned"],
+    "options": DEVICE_STATUSES,
 }
+EQUIPMENTS_DESCRIPTION = (
+    "Inventory of company devices (laptops, phones, monitors and other equipment), one row "
+    "per physical device. Tracks equipment name, description, model, serial number (unique, "
+    "upper-cased), current holder (user, empty when not assigned), status (Active = with a "
+    "person, Stored = in storage, Retired, Sold, Returned = returned to the provider), "
+    "entry/return dates with their delivery/return documents, and the asset owner. Managed "
+    "from the Asset Inventory - Devices widget; read-only everywhere else. ISO 27001 A.5.9 "
+    "(inventory of information and other associated assets) and A.5.11 (return of assets)."
+)
+MOVEMENTS_DESCRIPTION = (
+    "Chain of custody of company devices: one row per hand-over, linked to the device by "
+    "serial number. Tracks the date, from user (empty for a first assignment or when the "
+    "device comes from storage), to user, the supporting document and the movement status "
+    "(Assigned = first hand-over or from storage, Transferred = person to person, Stored, "
+    "Retired, Sold, Returned = returned to the provider). Written by the Asset Inventory - "
+    "Devices widget on every transfer; read-only everywhere else. ISO 27001 A.5.9 (inventory "
+    "of information and other associated assets) and A.5.11 (return of assets)."
+)
 
 
 def _set_column(schema: list[dict[str, Any]], key: str, **changes: Any) -> bool:
@@ -92,13 +114,38 @@ async def _write_row(conn: asyncpg.Connection, row_id: Any, data: dict[str, Any]
     )
 
 
+def _is_storage_placeholder(holder: Any) -> bool:
+    if not isinstance(holder, str):
+        return False
+    return unicodedata.normalize("NFC", holder).strip().casefold() == STORAGE_PLACEHOLDER
+
+
+async def _check_type(conn: asyncpg.Connection, slug: str, description: str) -> bool:
+    """Abort on a yearly registry (the widget ignores years); refresh the description."""
+    row = await conn.fetchrow(
+        "SELECT id, is_yearly, description FROM registry_types WHERE slug = $1", slug
+    )
+    if row is None:
+        sys.exit(f"Registry type '{slug}' not found")
+    if row["is_yearly"]:
+        sys.exit(f"Registry type '{slug}' is yearly; the asset inventory needs is_yearly = false")
+    if row["description"] == description:
+        return False
+    await conn.execute(
+        "UPDATE registry_types SET description = $1, updated_at = now() WHERE id = $2",
+        description,
+        row["id"],
+    )
+    return True
+
+
 async def _backfill_devices(conn: asyncpg.Connection) -> dict[str, int]:
     counts: dict[str, int] = {}
     for row_id, data in await _registry_rows(conn, EQUIPMENTS_SLUG):
         if data.get("status"):
             continue
         holder = data.get("user")
-        if isinstance(holder, str) and holder.strip().casefold() == STORAGE_PLACEHOLDER:
+        if _is_storage_placeholder(holder):
             data.pop("user")
             status = "Stored"
         else:
@@ -121,6 +168,87 @@ async def _normalize_serials(conn: asyncpg.Connection, slug: str, key: str) -> i
             await _write_row(conn, row_id, data)
             changed += 1
     return changed
+
+
+def _blank(value: Any) -> bool:
+    return not isinstance(value, str) or not value.strip()
+
+
+def _bad_date(value: Any, required: bool) -> bool:
+    if value is None or value == "":
+        return required
+    if not isinstance(value, str):
+        return True
+    try:
+        dt.date.fromisoformat(value)
+    except ValueError:
+        return True
+    return False
+
+
+def _equipment_problems(data: dict[str, Any]) -> list[str]:
+    problems = [
+        f"missing {key}" for key in ("equipment_name", "serial_number") if _blank(data.get(key))
+    ]
+    problems += [
+        f"{key} not an ISO date ({data[key]!r})"
+        for key in ("entry_date", "return_date")
+        if _bad_date(data.get(key), required=False)
+    ]
+    if data.get("status") not in DEVICE_STATUSES:
+        problems.append(f"status {data.get('status')!r} not allowed")
+    return problems
+
+
+def _movement_problems(data: dict[str, Any]) -> list[str]:
+    problems = []
+    if _bad_date(data.get("date"), required=True):
+        problems.append(f"date missing or not an ISO date ({data.get('date')!r})")
+    if _blank(data.get("serial")):
+        problems.append("missing serial")
+    if data.get("status") not in MOVEMENT_STATUSES:
+        problems.append(f"status {data.get('status')!r} not allowed")
+    return problems
+
+
+def _label(row_id: Any, data: dict[str, Any], serial_key: str) -> str:
+    return f"row {row_id} serial={data.get(serial_key)!r} name={data.get('equipment_name')!r}"
+
+
+async def _validation_report(conn: asyncpg.Connection) -> dict[str, Any]:
+    """Rows the widget will skip (they fail validation) or that need a human decision."""
+    issues: list[str] = []
+    counts = {
+        "invalid_equipments": 0,
+        "invalid_movements": 0,
+        "duplicate_serials": 0,
+        "active_without_holder": 0,
+    }
+    by_serial: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
+    for row_id, data in await _registry_rows(conn, EQUIPMENTS_SLUG):
+        if problems := _equipment_problems(data):
+            counts["invalid_equipments"] += 1
+            issues.append(
+                f"equipment {_label(row_id, data, 'serial_number')}: {'; '.join(problems)}"
+            )
+        if data.get("status") == "Active" and _blank(data.get("user")):
+            counts["active_without_holder"] += 1
+            issues.append(
+                f"equipment {_label(row_id, data, 'serial_number')}: Active with no holder"
+            )
+        serial = data.get("serial_number")
+        if isinstance(serial, str) and serial.strip():
+            by_serial.setdefault(serial.strip().upper(), []).append((row_id, data))
+    for serial, rows in by_serial.items():
+        if len(rows) > 1:
+            counts["duplicate_serials"] += 1
+            labels = ", ".join(f"row {rid} name={d.get('equipment_name')!r}" for rid, d in rows)
+            issues.append(f"serial {serial!r} used by {len(rows)} equipment rows: {labels}")
+    for row_id, data in await _registry_rows(conn, MOVEMENTS_SLUG):
+        if problems := _movement_problems(data):
+            counts["invalid_movements"] += 1
+            issues.append(f"movement {_label(row_id, data, 'serial')}: {'; '.join(problems)}")
+    return {"counts": counts, "issues": issues}
 
 
 async def _create_widget(conn: asyncpg.Connection, editor_email: str) -> bool:
@@ -161,11 +289,14 @@ async def apply_setup(conn: asyncpg.Connection, editor_email: str, apply: bool) 
     transaction = conn.transaction()
     await transaction.start()
     try:
+        descriptions_updated = int(await _check_type(conn, EQUIPMENTS_SLUG, EQUIPMENTS_DESCRIPTION))
+        descriptions_updated += int(await _check_type(conn, MOVEMENTS_SLUG, MOVEMENTS_DESCRIPTION))
         schemas_updated = int(
             await _update_schema(conn, EQUIPMENTS_SLUG, _update_equipments_schema)
         )
         schemas_updated += int(await _update_schema(conn, MOVEMENTS_SLUG, _update_movements_schema))
         result: dict[str, Any] = {
+            "descriptions_updated": descriptions_updated,
             "schemas_updated": schemas_updated,
             "devices_backfilled": await _backfill_devices(conn),
             "serials_normalized": {
@@ -174,6 +305,9 @@ async def apply_setup(conn: asyncpg.Connection, editor_email: str, apply: bool) 
             },
             "widget_created": await _create_widget(conn, editor_email),
         }
+        report = await _validation_report(conn)
+        result["validation"] = report["counts"]
+        result["validation_issues"] = report["issues"]
     except BaseException:
         await transaction.rollback()
         raise
@@ -186,11 +320,17 @@ async def apply_setup(conn: asyncpg.Connection, editor_email: str, apply: bool) 
 
 def _print_summary(result: dict[str, Any], apply: bool) -> None:
     print("APPLIED" if apply else "DRY RUN (rolled back)")
-    print(f"  schemas updated:    {result['schemas_updated']}")
+    print(f"  descriptions updated: {result['descriptions_updated']}")
+    print(f"  schemas updated:      {result['schemas_updated']}")
     backfilled = result["devices_backfilled"]
-    print(f"  devices backfilled: {sum(backfilled.values())} {backfilled}")
-    print(f"  serials normalized: {result['serials_normalized']}")
-    print(f"  widget created:     {result['widget_created']}")
+    print(f"  devices backfilled:   {sum(backfilled.values())} {backfilled}")
+    print(f"  serials normalized:   {result['serials_normalized']}")
+    print(f"  widget created:       {result['widget_created']}")
+    print(f"  validation:           {result['validation']}")
+    if result["validation_issues"]:
+        print("Rows the widget will skip or that need a decision (fix them in the registries):")
+        for issue in result["validation_issues"]:
+            print(f"  - {issue}")
 
 
 async def _main() -> None:
