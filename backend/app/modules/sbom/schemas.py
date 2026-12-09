@@ -1,7 +1,7 @@
 """Pydantic schemas for the SBOM API."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -337,3 +337,85 @@ class ExceptionDecision(BaseModel):
     note: str | None = Field(default=None, max_length=5000)
     # Required to approve; ignored on reject.
     expires_at: datetime | None = None
+
+
+class ProhibitedLibrary(BaseModel):
+    id: UUID
+    ecosystem: str
+    name: str
+    replacement: str
+    reason: str
+    origin: str
+    added_at: datetime
+    added_by_name: str | None
+
+
+class SupportWindow(BaseModel):
+    component: str
+    line: str
+    end_of_support: date | None
+    source: str
+
+
+class PolicyCatalog(BaseModel):
+    prohibited: list[ProhibitedLibrary]
+    windows: list[SupportWindow]
+    windows_refreshed_at: datetime | None
+    windows_stale: bool
+
+
+class PolicyCandidate(BaseModel):
+    id: UUID
+    ecosystem: str
+    name: str
+    signals: list[Any]
+    evidence: list[Any]
+    projects: list[Any]
+    status: str
+    first_seen_at: datetime
+    decided_at: datetime | None
+    decided_by_name: str | None
+    note: str | None
+
+
+class CatalogChange(BaseModel):
+    at: datetime
+    actor_name: str | None
+    action: str
+    subject: str
+    detail: str
+
+
+class CandidateApproval(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    replacement: str = Field(min_length=1, max_length=500)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class CandidateDismissal(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class ProhibitedLibraryCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    ecosystem: Literal["npm", "pypi"]
+    name: str = Field(min_length=1, max_length=255)
+    replacement: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class ProhibitedLibraryRemoval(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class SupportWindowUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    end_of_support: date | None
+    reason: str = Field(min_length=1, max_length=1000)

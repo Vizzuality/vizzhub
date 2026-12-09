@@ -9,6 +9,7 @@ from app.modules.sbom.api import (
     ingest,
     platform,
     policy,
+    policy_catalog,
     read,
     webhook,
 )
@@ -21,3 +22,4 @@ router.include_router(platform.router)
 router.include_router(collector_config.router)
 router.include_router(collector.router)
 router.include_router(policy.router)
+router.include_router(policy_catalog.router)

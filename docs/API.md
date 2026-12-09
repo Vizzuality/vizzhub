@@ -1268,6 +1268,14 @@ deadline) or `resolved`. Reads require `sbom:view`; requesting an exception requ
 | POST | `/sbom/projects/{project_id}/policy/exceptions` | `sbom:manage`. Body `rule`, `subject`, `reason` and `compensating_measures` (both at least 10 characters). `201` with the exception (`pending`); `400` invalid body; `404` no unresolved finding with that rule and subject; `409` a pending or active exception already exists. |
 | POST | `/sbom/policy/exceptions/{exception_id}/approve` | Admin. Body `{"note": str \| null, "expires_at": datetime}`; `expires_at` is required, in the future and at most 183 days ahead. `200` with the exception; `400`; `404`; `409` not pending. |
 | POST | `/sbom/policy/exceptions/{exception_id}/reject` | Admin. Body `{"note": str \| null}`. `200`; `404`; `409` not pending. |
+| GET | `/sbom/policy/catalog` | The POL09 catalog: `prohibited` (`id`, `ecosystem`, `name` as spelled, `replacement`, `reason`, `origin` `seed`/`candidate`/`manual`, `added_at`, `added_by_name`), `windows` (`component`, `line`, `end_of_support` or `null` while supported, `source` `seed`/`endoflife.date`/`manual`), `windows_refreshed_at` (latest endoflife.date refresh) and `windows_stale` (never refreshed or older than 7 days). |
+| GET | `/sbom/policy/candidates[?status=pending\|approved\|dismissed\|all]` | Prohibited-library candidates, default `pending`: `id`, `ecosystem`, `name`, `signals`, `evidence`, `projects`, `status`, `first_seen_at`, `decided_at`, `decided_by_name`, `note`. `400` invalid `status`. |
+| GET | `/sbom/policy/catalog/history[?limit=200]` | Catalog change log newest first: `at`, `actor_name` (`null` = the system), `action`, `subject`, `detail`. |
+| POST | `/sbom/policy/candidates/{id}/approve` | Admin. Body `{"replacement": str, "note": str \| null}`. Adds the library (name stored normalized, origin `candidate`) unless an active one with the same normalized name exists; returns `{already_prohibited}`. `404`; `409` not pending. |
+| POST | `/sbom/policy/candidates/{id}/dismiss` | Admin. Body `{"note": str}` (required). `200`; `404`; `409` not pending. |
+| POST | `/sbom/policy/catalog/prohibited` | Admin. Body `{"ecosystem": "npm" \| "pypi", "name", "replacement", "reason"}`. `201` with `{id}`; `409` already prohibited (compared on the normalized name). |
+| DELETE | `/sbom/policy/catalog/prohibited/{id}` | Admin. Body `{"reason": str}`. Soft delete (`204`); `404` unknown or already removed. |
+| PUT | `/sbom/policy/catalog/windows/{component}/{line}` | Admin. Body `{"end_of_support": date \| null, "reason": str}`. Upserts a `manual` window that the daily refresh never overwrites. `400` component not tracked (`node`, `python`, `debian`, `ubuntu`, `alpine`). |
 
 Notifications: entering an exception is recorded but not announced; its expiry is announced like
 any other change (overdue findings also to the leadership channel).
