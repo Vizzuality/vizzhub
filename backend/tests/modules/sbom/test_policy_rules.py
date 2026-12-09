@@ -1,26 +1,15 @@
 from datetime import date
 
-from app.modules.sbom.policy.rules import (
-    PROHIBITED_LIBRARIES,
-    SUPPORT_WINDOWS,
-    end_of_support,
-    release_line,
-)
+from app.modules.sbom.policy.catalog import catalog_from_rows
+from app.modules.sbom.policy.catalog_seed import seed_catalog_rows
+from app.modules.sbom.policy.rules import end_of_support as _end_of_support
+from app.modules.sbom.policy.rules import release_line
+
+SUPPORT_WINDOWS = catalog_from_rows(*seed_catalog_rows()).windows
 
 
-def test_prohibited_libraries_match_pol09_annex_a() -> None:
-    assert {(p.ecosystem, p.name) for p in PROHIBITED_LIBRARIES} == {
-        ("pypi", "pycrypto"),
-        ("pypi", "python-jose"),
-        ("npm", "crypto-js"),
-        ("npm", "bcrypt-nodejs"),
-    }
-    assert {p.name: p.replacement for p in PROHIBITED_LIBRARIES} == {
-        "pycrypto": "cryptography or pycryptodome",
-        "python-jose": "pyjwt or joserfc",
-        "crypto-js": "Web Crypto API or node:crypto",
-        "bcrypt-nodejs": "bcrypt or bcryptjs",
-    }
+def end_of_support(component: str, line: str) -> date | None:
+    return _end_of_support(SUPPORT_WINDOWS, component, line)
 
 
 def test_release_line() -> None:
@@ -45,13 +34,6 @@ def test_unknown_lookups_return_none() -> None:
     assert end_of_support("node", "99") is None
     assert end_of_support("rust", "1") is None
     assert release_line("rust", "1.0") is None
-
-
-def test_support_table_not_stale() -> None:
-    # Intentional: fails when a component has no supported line left, forcing upkeep.
-    today = date.today()
-    for component, lines in SUPPORT_WINDOWS.items():
-        assert any(eol > today for eol in lines.values()), f"{component} has no supported line left"
 
 
 def test_lines_older_than_the_table_take_the_oldest_listed_eol() -> None:

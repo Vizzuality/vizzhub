@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.models.project import ProjectDB
 from app.core.services.integration_token_service import IntegrationTokenService
 from app.modules.notifications.public import AlertDefinitionDB, AlertService, SlackService
+from app.modules.sbom.policy.catalog import Catalog, load_catalog
 from app.modules.sbom.policy.deployed_source import deployed_observations
 from app.modules.sbom.policy.evaluate import BASE_SYSTEMS, Observation, evaluate, merge_sources
 from app.modules.sbom.policy.findings_service import (
@@ -93,7 +94,12 @@ def _uncovered(
 
 
 async def _check_project(
-    db: AsyncSession, client: httpx.AsyncClient, token: str, project: _Project, now: datetime
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    token: str,
+    project: _Project,
+    now: datetime,
+    catalog: Catalog,
 ) -> _Outcome:
     deployed = await deployed_observations(db, project.id)
     try:
@@ -112,7 +118,7 @@ async def _check_project(
             rate_limited=isinstance(exc, RepositoryRateLimitedError),
         )
 
-    violations = evaluate(merge_sources(deployed, repository), now.astimezone(UTC).date())
+    violations = evaluate(merge_sources(deployed, repository), now.astimezone(UTC).date(), catalog)
     changes = await reconcile_project(db, project.id, violations, now)
     await record_project_status(
         db,
@@ -255,6 +261,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
 
         now = datetime.now(UTC)
         projects = await _live_projects(db)
+        catalog = await load_catalog(db)
         checked = failed = skipped = changes = alerts_sent = 0
         rate_limited = False
         async with httpx.AsyncClient(base_url=GITHUB_API, timeout=GITHUB_TIMEOUT_SECONDS) as client:
@@ -266,7 +273,7 @@ async def check_sbom_policy(ctx: dict) -> dict[str, Any]:
                     outcome = _Outcome(ok=False, changes=await _advance_only(db, project, now))
                 else:
                     try:
-                        outcome = await _check_project(db, client, token, project, now)
+                        outcome = await _check_project(db, client, token, project, now, catalog)
                     except Exception:
                         await _record_unexpected_failure(db, project, now)
                         outcome = _Outcome(ok=False, changes=await _advance_only(db, project, now))

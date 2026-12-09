@@ -20,6 +20,11 @@ from app.modules.sbom.models.policy import (
     SbomPolicyFindingDB,
     SbomPolicyProjectStatusDB,
 )
+from app.modules.sbom.models.policy_catalog import (
+    SbomPolicyProhibitedLibraryDB,
+    SbomPolicySupportWindowDB,
+)
+from app.modules.sbom.policy.catalog_seed import seed_catalog_rows
 from app.modules.sbom.policy.evaluate import RULE_PROHIBITED, RULE_RUNTIME, Observation
 from app.modules.sbom.policy.github_source import RepositoryCheckError, RepositoryRateLimitedError
 from app.worker import check_sbom_policy as job
@@ -38,6 +43,11 @@ async def live_project(db_session: AsyncSession, default_program: str) -> Projec
         slack_channel_id="CPROJ",
     )
     db_session.add(project)
+    libraries, windows = seed_catalog_rows()
+    db_session.add_all(
+        [SbomPolicyProhibitedLibraryDB(**row) for row in libraries]
+        + [SbomPolicySupportWindowDB(**row) for row in windows]
+    )
     await db_session.commit()
     return project
 

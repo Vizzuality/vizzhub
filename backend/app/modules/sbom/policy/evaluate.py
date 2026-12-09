@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
 
+from app.modules.sbom.policy.catalog import Catalog
 from app.modules.sbom.policy.rules import (
     OPENSSL_PROHIBITED_MAJOR,
-    PROHIBITED_LIBRARIES,
     end_of_support,
     release_line,
 )
@@ -29,7 +29,6 @@ BASE_SYSTEMS = frozenset({"debian", "ubuntu", "alpine"})
 # the OpenSSL library.
 OPENSSL_ECOSYSTEMS = frozenset({"deb", "apk", "generic"})
 
-_PROHIBITED = {(p.ecosystem, normalize_name(p.name)): p.name for p in PROHIBITED_LIBRARIES}
 _UPSTREAM_MAJOR = re.compile(r"^(?:\d+:)?(\d+)(?=[.\-+~]|$)")
 
 
@@ -73,9 +72,9 @@ def _is_openssl_1(observation: Observation) -> bool:
     return match is not None and int(match.group(1)) == OPENSSL_PROHIBITED_MAJOR
 
 
-def _package_hits(observation: Observation) -> list[_Hit]:
+def _package_hits(observation: Observation, catalog: Catalog) -> list[_Hit]:
     hits: list[_Hit] = []
-    library = _PROHIBITED.get(
+    library = catalog.prohibited.get(
         (observation.ecosystem_or_component, normalize_name(observation.name))
     )
     if library is not None:
@@ -85,12 +84,12 @@ def _package_hits(observation: Observation) -> list[_Hit]:
     return hits
 
 
-def _runtime_hit(observation: Observation, today: date) -> _Hit | None:
+def _runtime_hit(observation: Observation, today: date, catalog: Catalog) -> _Hit | None:
     component = observation.ecosystem_or_component
     if not observation.version:
         return None
     line = release_line(component, observation.version)
-    eol = end_of_support(component, line) if line else None
+    eol = end_of_support(catalog.windows, component, line) if line else None
     if eol is None or eol > today + timedelta(days=UPCOMING_WINDOW_DAYS):
         return None
     rule = RULE_BASE_SYSTEM if component in BASE_SYSTEMS else RULE_RUNTIME
@@ -112,14 +111,14 @@ def _worst(hits: list[_Hit]) -> _Hit:
     return worst
 
 
-def evaluate(observations: list[Observation], today: date) -> list[Violation]:
+def evaluate(observations: list[Observation], today: date, catalog: Catalog) -> list[Violation]:
     grouped: dict[tuple[str, str], list[_Hit]] = {}
     for observation in observations:
         hits = (
-            _package_hits(observation)
+            _package_hits(observation, catalog)
             if observation.kind == "package"
             else [h]
-            if (h := _runtime_hit(observation, today))
+            if (h := _runtime_hit(observation, today, catalog))
             else []
         )
         for hit in hits:
