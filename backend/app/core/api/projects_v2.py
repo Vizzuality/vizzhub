@@ -25,7 +25,13 @@ from app.core.api.deps import (
 )
 from app.core.models.client import ClientDB
 from app.core.models.program import ProgramDB
-from app.core.models.project import ProjectCreateV2, ProjectDB, ProjectResponse, ProjectUpdate
+from app.core.models.project import (
+    ProjectCreateV2,
+    ProjectDB,
+    ProjectResponse,
+    ProjectStatus,
+    ProjectUpdate,
+)
 from app.core.models.user import UserDB
 from app.core.services.project_provisioning import provision_project_accrual
 from app.core.sql_helpers import user_display_name_expr
@@ -115,6 +121,13 @@ def _apply_project_data(project: ProjectDB, data: ProjectCreateV2) -> None:
     # Only the Copper import sends it; the edit form omits it and must not unlink.
     if data.copper_opportunity_id is not None:
         project.copper_opportunity_id = data.copper_opportunity_id
+
+
+def _drop_stale_finished_at(project: ProjectDB) -> None:
+    # A close date only means something while the project is finished; left behind
+    # on a reopened project it truncates the scorecard timeline at that date.
+    if project.status != ProjectStatus.FINISHED.value:
+        project.finished_at = None
 
 
 def _log_github_repo_change(
@@ -380,6 +393,7 @@ async def replace_project(
     old_budget, old_start, old_end = project.budget, project.start_date, project.end_date
     old_repo = project.github_repo
     _apply_project_data(project, data)
+    _drop_stale_finished_at(project)
     _require_live_integrations(project)
     await db.flush()
     result = await provision_project_accrual(db, project=project)
@@ -449,6 +463,7 @@ async def update_project(
         if field == "jira_project_key" and value:
             value = value.upper()
         setattr(project, field, value)
+    _drop_stale_finished_at(project)
     # Gate only when the patch touches the involved fields, so unrelated
     # patches (e.g. portfolio program unassign) still work on legacy live
     # projects that predate the requirement.

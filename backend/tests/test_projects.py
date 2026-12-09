@@ -777,3 +777,61 @@ class TestProjectManagerFilter:
         data = response.json()
         assert data["total"] == 1
         assert data["items"][0]["name"] == "Managed"
+
+
+class TestFinishedAtInvariant:
+    """finished_at only survives while status is finished; otherwise the scorecard
+    timeline stops at a stale close date (4Growth showed no months after May)."""
+
+    @staticmethod
+    async def _finished_project(client: AsyncClient) -> str:
+        created = await client.post(
+            "/api/projects",
+            json={"program_id": DEFAULT_PROGRAM_ID, "name": "Closed", "code": "CLOSED"},
+        )
+        pid = created.json()["id"]
+        resp = await client.patch(
+            f"/api/projects/{pid}",
+            json={"status": "finished", "finished_at": "2026-05-14"},
+        )
+        assert resp.json()["finished_at"] == "2026-05-14"
+        return pid
+
+    @pytest.mark.asyncio
+    async def test_put_reopen_clears_finished_at(self, client: AsyncClient) -> None:
+        pid = await self._finished_project(client)
+        resp = await client.put(
+            f"/api/projects/{pid}",
+            json={
+                "program_id": DEFAULT_PROGRAM_ID,
+                "name": "Closed",
+                "code": "CLOSED",
+                "status": "proposal",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["finished_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_patch_status_without_clear_flag_clears_finished_at(
+        self, client: AsyncClient
+    ) -> None:
+        pid = await self._finished_project(client)
+        resp = await client.patch(f"/api/projects/{pid}", json={"status": "proposal"})
+        assert resp.status_code == 200
+        assert resp.json()["finished_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_put_keeps_finished_at_while_finished(self, client: AsyncClient) -> None:
+        pid = await self._finished_project(client)
+        resp = await client.put(
+            f"/api/projects/{pid}",
+            json={
+                "program_id": DEFAULT_PROGRAM_ID,
+                "name": "Closed renamed",
+                "code": "CLOSED",
+                "status": "finished",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["finished_at"] == "2026-05-14"
