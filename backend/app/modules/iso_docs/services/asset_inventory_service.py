@@ -10,18 +10,26 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.auth import TokenData
+from app.core.models.user import UserDB
+from app.core.sql_helpers import user_display_name_expr
 from app.modules.iso_docs.api.deps import check_user_access, is_iso_docs_editor
 from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.models.registry_type import RegistryTypeDB
-from app.modules.iso_docs.schemas.asset_inventory import DeviceResponse, MovementResponse
+from app.modules.iso_docs.schemas.asset_inventory import (
+    DeviceCreate,
+    DeviceResponse,
+    MovementResponse,
+)
 from app.modules.iso_docs.services.managed_registries import (
     ASSET_INVENTORY_WIDGET_KEY,
     EQUIPMENTS_TYPE_SLUG,
     MOVEMENTS_TYPE_SLUG,
 )
+from app.modules.iso_docs.services.registry_service import get_next_row_index
 
 logger = structlog.get_logger()
 
@@ -128,3 +136,74 @@ async def get_device_history(db: AsyncSession, row_id: UUID) -> list[MovementRes
             history.append((str(row.data.get("date")), row.row_index, movement))
     history.sort(key=lambda item: item[:2])
     return [movement for _, _, movement in history]
+
+
+async def ensure_active_user_name(db: AsyncSession, name: str) -> None:
+    user = aliased(UserDB)
+    match = await db.scalar(
+        select(user.id).where(user.active.is_(True), user_display_name_expr(user) == name).limit(1)
+    )
+    if match is None:
+        raise HTTPException(status_code=400, detail=f"Unknown user: {name}")
+
+
+async def _serial_exists(db: AsyncSession, node_id: UUID, serial: str) -> bool:
+    return any(
+        normalize_serial(str(row.data.get("serial_number") or "")) == serial
+        for row in await _rows(db, node_id)
+    )
+
+
+async def create_device(db: AsyncSession, data: DeviceCreate, user_id: UUID) -> DeviceResponse:
+    equipments, movements = await resolve_registries(db)
+    serial = normalize_serial(data.serial_number)
+    if not serial:
+        raise HTTPException(status_code=400, detail="Serial number is required")
+    if data.holder is not None:
+        await ensure_active_user_name(db, data.holder)
+    if await _serial_exists(db, equipments.id, serial):
+        raise HTTPException(status_code=409, detail=f"Serial number already exists: {serial}")
+
+    device_data: dict[str, Any] = {
+        "equipment_name": data.equipment_name,
+        "description": data.description,
+        "model": data.model,
+        "serial_number": serial,
+        "asset_owner": data.asset_owner,
+        "status": "Active" if data.holder else "Stored",
+    }
+    if data.holder:
+        device_data.update(
+            user=data.holder,
+            entry_date=data.date.isoformat(),
+            delivery_doc=data.document,
+        )
+    movement_data: dict[str, Any] = {
+        "date": data.date.isoformat(),
+        "from_user": None,
+        "to_user": data.holder,
+        "serial": serial,
+        "status": "Assigned" if data.holder else "Stored",
+        "document": data.document,
+    }
+    device_row = RegistryRowDB(
+        node_id=equipments.id,
+        row_index=await get_next_row_index(db, equipments.id),
+        data={k: v for k, v in device_data.items() if v is not None},
+        created_by_id=user_id,
+        updated_by_id=user_id,
+    )
+    movement_row = RegistryRowDB(
+        node_id=movements.id,
+        row_index=await get_next_row_index(db, movements.id),
+        data={k: v for k, v in movement_data.items() if v is not None},
+        created_by_id=user_id,
+        updated_by_id=user_id,
+    )
+    db.add_all([device_row, movement_row])
+    await db.flush()
+    logger.info("asset_device_created", row_id=str(device_row.id), user_id=str(user_id))
+    device = _device_from_row(device_row)
+    if device is None:
+        raise HTTPException(status_code=500, detail="Created device failed validation")
+    return device

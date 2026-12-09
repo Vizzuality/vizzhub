@@ -6,7 +6,7 @@ import datetime as dt
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 DeviceStatus = Literal["Active", "Stored", "Retired", "Sold", "Returned"]
 MovementStatus = Literal["Assigned", "Transferred", "Stored", "Retired", "Sold", "Returned"]
@@ -33,4 +33,15 @@ class MovementResponse(BaseModel):
     from_user: str | None = None
     to_user: str | None = None
     status: MovementStatus
+    document: str | None = None
+
+
+class DeviceCreate(BaseModel):
+    equipment_name: str = Field(min_length=1)
+    description: str | None = None
+    model: str | None = None
+    serial_number: str = Field(min_length=1)
+    asset_owner: str = Field(min_length=1)
+    holder: str | None = None
+    date: dt.date
     document: str | None = None

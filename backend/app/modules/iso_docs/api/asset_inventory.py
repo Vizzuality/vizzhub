@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, status
 
 from app.core.api.deps import CurrentUser, DBSession
-from app.modules.iso_docs.schemas.asset_inventory import DeviceResponse, MovementResponse
+from app.modules.iso_docs.api.deps import IsoDocsEditor
+from app.modules.iso_docs.schemas.asset_inventory import (
+    DeviceCreate,
+    DeviceResponse,
+    MovementResponse,
+)
 from app.modules.iso_docs.services import asset_inventory_service as service
 
 router = APIRouter()
@@ -30,3 +35,17 @@ async def get_device_history(
 ) -> list[MovementResponse]:
     await service.check_read_access(db, user)
     return await service.get_device_history(db, row_id)
+
+
+@router.post(
+    "/devices",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        400: {"description": "Unknown or inactive holder"},
+        403: {"description": "ISO docs editor permission required"},
+        404: {"description": "Managed registry not found"},
+        409: {"description": "Serial number already registered"},
+    },
+)
+async def create_device(data: DeviceCreate, db: DBSession, user: IsoDocsEditor) -> DeviceResponse:
+    return await service.create_device(db, data, UUID(user.user_id))
