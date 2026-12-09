@@ -1,0 +1,32 @@
+"""Asset inventory widget endpoints."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter
+
+from app.core.api.deps import CurrentUser, DBSession
+from app.modules.iso_docs.schemas.asset_inventory import DeviceResponse, MovementResponse
+from app.modules.iso_docs.services import asset_inventory_service as service
+
+router = APIRouter()
+
+_READ_RESPONSES: dict[int | str, dict[str, str]] = {
+    403: {"description": "Access denied"},
+    404: {"description": "Registry, widget or device not found"},
+}
+
+
+@router.get("/devices", responses=_READ_RESPONSES)
+async def list_devices(db: DBSession, user: CurrentUser) -> list[DeviceResponse]:
+    await service.check_read_access(db, user)
+    return await service.list_devices(db)
+
+
+@router.get("/devices/{row_id}/history", responses=_READ_RESPONSES)
+async def get_device_history(
+    row_id: UUID, db: DBSession, user: CurrentUser
+) -> list[MovementResponse]:
+    await service.check_read_access(db, user)
+    return await service.get_device_history(db, row_id)

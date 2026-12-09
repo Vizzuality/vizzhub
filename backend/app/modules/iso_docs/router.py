@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.modules.iso_docs.api.asset_inventory import router as asset_inventory_router
 from app.modules.iso_docs.api.assets import router as assets_router
 from app.modules.iso_docs.api.drive_export import router as drive_export_router
 from app.modules.iso_docs.api.metadata import router as metadata_router
@@ -24,4 +25,5 @@ router.include_router(registry_types_router)
 router.include_router(registry_rows_router)
 router.include_router(registry_attachments_router)
 router.include_router(widget_export_router)
+router.include_router(asset_inventory_router, prefix="/asset-inventory")
 router.include_router(notes_router)
