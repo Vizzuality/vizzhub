@@ -1,16 +1,18 @@
 """Automatic proposals for the POL09 prohibited-library list."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.sbom.models.policy_catalog import (
     SbomPolicyCandidateDB,
+    SbomPolicyPackageMetaDB,
     SbomPolicyProhibitedLibraryDB,
 )
 from app.modules.sbom.policy import candidates as module
@@ -35,9 +37,7 @@ def _patch(
     async def fake_observed(db: AsyncSession) -> dict[tuple[str, str], ObservedPackage]:
         return observed
 
-    async def fake_meta(
-        db: AsyncSession, client: httpx.AsyncClient, ecosystem: str, name: str, now: datetime
-    ) -> PackageMeta:
+    async def fake_meta(client: httpx.AsyncClient, ecosystem: str, name: str) -> PackageMeta:
         calls.append(name)
         result = metas[name]
         if isinstance(result, Exception):
@@ -45,7 +45,7 @@ def _patch(
         return result
 
     monkeypatch.setattr(module, "observed_packages", fake_observed)
-    monkeypatch.setattr(module, "cached_meta", fake_meta)
+    monkeypatch.setattr(module, "fetch_meta", fake_meta)
     return calls
 
 
@@ -148,6 +148,7 @@ async def test_dismissed_candidate_returns_only_with_new_signal(
         source_project="a/b",
         evidence=["k"],
     )
+    await db_session.execute(delete(SbomPolicyPackageMetaDB))
     _patch(monkeypatch, observed, {"crypto-js": both})
     proposed = await _run(db_session)
     assert [c.name for c in proposed] == ["crypto-js"]
@@ -192,7 +193,7 @@ async def test_pending_refreshed_and_approved_untouched(
 
 @pytest.mark.asyncio
 async def test_one_lookup_failure_does_not_stop_others(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     observed: dict[tuple[str, str], ObservedPackage] = {
         ("npm", "aaa"): ObservedPackage("aaa", [ALPHA]),
@@ -202,3 +203,29 @@ async def test_one_lookup_failure_does_not_stop_others(
     _patch(monkeypatch, observed, metas)
     proposed = await _run(db_session)
     assert [c.name for c in proposed] == ["bbb"]
+    assert "sbom_candidate_lookup_failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_misses_fetched_concurrently_within_limit(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = [f"lib{i:02d}" for i in range(20)]
+    observed = {("npm", n): ObservedPackage(n, [ALPHA]) for n in names}
+    state = {"active": 0, "peak": 0}
+
+    async def slow_meta(client: httpx.AsyncClient, ecosystem: str, name: str) -> PackageMeta:
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        await asyncio.sleep(0.01)
+        state["active"] -= 1
+        return _deprecated()
+
+    async def fake_observed(db: AsyncSession) -> dict[tuple[str, str], ObservedPackage]:
+        return observed
+
+    monkeypatch.setattr(module, "observed_packages", fake_observed)
+    monkeypatch.setattr(module, "fetch_meta", slow_meta)
+    proposed = await _run(db_session)
+    assert len(proposed) == 20
+    assert 1 < state["peak"] <= 8

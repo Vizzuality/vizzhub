@@ -1,5 +1,6 @@
 """Propose security libraries that are deprecated or abandoned for the prohibited list."""
 
+import asyncio
 from datetime import datetime
 
 import httpx
@@ -10,13 +11,59 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.sbom.models.policy_catalog import SbomPolicyCandidateDB
 from app.modules.sbom.policy.catalog import CatalogSourceError, load_catalog
 from app.modules.sbom.policy.observed_packages import ObservedPackage, observed_packages
-from app.modules.sbom.policy.package_signals import cached_meta, signals
+from app.modules.sbom.policy.package_signals import (
+    PackageMeta,
+    fetch_meta,
+    read_cached_meta,
+    signals,
+    write_cached_meta,
+)
 
 logger = structlog.get_logger()
+
+MAX_CONCURRENT_LOOKUPS = 8
 
 
 def _projects_json(package: ObservedPackage) -> list[dict[str, str]]:
     return [{"project_id": str(pid), "project_name": name} for pid, name in package.projects]
+
+
+async def _resolve_metas(
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    packages: dict[tuple[str, str], ObservedPackage],
+    now: datetime,
+) -> dict[tuple[str, str], PackageMeta]:
+    """Cache hits come from the DB, misses are fetched concurrently, then cached in order.
+
+    The session is only touched sequentially; concurrency is limited to the HTTP fetches.
+    """
+    metas: dict[tuple[str, str], PackageMeta] = {}
+    misses: list[tuple[str, str]] = []
+    for key, package in packages.items():
+        cached = await read_cached_meta(db, key[0], package.display_name, now)
+        if cached is None:
+            misses.append(key)
+        else:
+            metas[key] = cached
+
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_LOOKUPS)
+
+    async def fetch(key: tuple[str, str]) -> PackageMeta | None:
+        async with semaphore:
+            try:
+                return await fetch_meta(client, key[0], packages[key].display_name)
+            except CatalogSourceError:
+                logger.warning("sbom_candidate_lookup_failed", ecosystem=key[0], name=key[1])
+                return None
+
+    fetched = await asyncio.gather(*(fetch(key) for key in misses))
+    for key, meta in zip(misses, fetched, strict=True):
+        if meta is None:
+            continue
+        await write_cached_meta(db, key[0], packages[key].display_name, meta, now)
+        metas[key] = meta
+    return metas
 
 
 async def detect_candidates(
@@ -30,15 +77,15 @@ async def detect_candidates(
     }
     proposed: list[SbomPolicyCandidateDB] = []
 
-    # Sequential on purpose: cached_meta writes its cache through this session, which is
-    # not safe for concurrent use.
-    for (ecosystem, name), package in (await observed_packages(db)).items():
-        if (ecosystem, name) in catalog.prohibited:
-            continue
-        try:
-            meta = await cached_meta(db, client, ecosystem, package.display_name, now)
-        except CatalogSourceError:
-            logger.warning("sbom_candidate_lookup_failed", ecosystem=ecosystem, name=name)
+    packages = {
+        key: package
+        for key, package in (await observed_packages(db)).items()
+        if key not in catalog.prohibited
+    }
+    metas = await _resolve_metas(db, client, packages, now)
+    for (ecosystem, name), package in packages.items():
+        meta = metas.get((ecosystem, name))
+        if meta is None:
             continue
         found = signals(meta, now, ecosystem=ecosystem, name=package.display_name)
         if not found or not meta.evidence:
@@ -60,6 +107,7 @@ async def detect_candidates(
             db.add(row)
         elif row.status == "pending":
             row.signals = found
+            row.evidence = list(meta.evidence)
             row.projects = _projects_json(package)
             row.last_seen_at = now
             continue

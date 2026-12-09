@@ -152,14 +152,19 @@ def _to_meta(row: SbomPolicyPackageMetaDB) -> PackageMeta:
     )
 
 
-async def cached_meta(
-    db: AsyncSession, client: httpx.AsyncClient, ecosystem: str, name: str, now: datetime
-) -> PackageMeta:
+async def read_cached_meta(
+    db: AsyncSession, ecosystem: str, name: str, now: datetime
+) -> PackageMeta | None:
+    """The cached metadata when it is still fresh, otherwise `None`."""
     row = await db.get(SbomPolicyPackageMetaDB, (ecosystem, name))
     if row is not None and now - row.fetched_at < CACHE_TTL:
         return _to_meta(row)
+    return None
 
-    meta = await fetch_meta(client, ecosystem, name)
+
+async def write_cached_meta(
+    db: AsyncSession, ecosystem: str, name: str, meta: PackageMeta, now: datetime
+) -> None:
     values = {
         "fetched_at": now,
         "deprecated": meta.deprecated,
@@ -173,6 +178,16 @@ async def cached_meta(
         statement.on_conflict_do_update(index_elements=["ecosystem", "name"], set_=values)
     )
     await db.flush()
+
+
+async def cached_meta(
+    db: AsyncSession, client: httpx.AsyncClient, ecosystem: str, name: str, now: datetime
+) -> PackageMeta:
+    cached = await read_cached_meta(db, ecosystem, name, now)
+    if cached is not None:
+        return cached
+    meta = await fetch_meta(client, ecosystem, name)
+    await write_cached_meta(db, ecosystem, name, meta, now)
     return meta
 
 
