@@ -82,6 +82,16 @@ SCHEDULED_JOBS = {
         "channel_setting_key": "leadership_channel_id",
         "channel_label": "Leadership Channel",
     },
+    "refresh_sbom_policy_catalog": {
+        "name": "refresh_sbom_policy_catalog",
+        "schedule": "Daily 06:00 UTC",
+        "description": (
+            "Refreshes the POL09 support windows from public lifecycle sources and proposes "
+            "prohibited-library candidates, announcing new ones to the leadership channel"
+        ),
+        "channel_setting_key": "leadership_channel_id",
+        "channel_label": "Leadership Channel",
+    },
     "collect_iso_snapshot": {
         "name": "collect_iso_snapshot",
         "schedule": "Monthly on 1st at 6:00 AM UTC",

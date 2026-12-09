@@ -114,6 +114,7 @@ from app.worker.heartbeat import write_heartbeat  # noqa: E402
 from app.worker.monthly_scorecard_capture import monthly_scorecard_capture  # noqa: E402
 from app.worker.publish_playbook import publish_playbook_task  # noqa: E402
 from app.worker.refresh_devstack_sources import refresh_devstack_sources  # noqa: E402
+from app.worker.refresh_sbom_policy_catalog import refresh_sbom_policy_catalog  # noqa: E402
 from app.worker.report_confirmation_reminder import send_report_confirmation_reminder  # noqa: E402
 from app.worker.report_reminder import send_monthly_report_reminder  # noqa: E402
 from app.worker.rotate_reporting_period import rotate_reporting_period  # noqa: E402
@@ -126,6 +127,7 @@ WorkerSettings.functions = [
     check_invoice_alerts,
     check_sbom_coverage,
     check_sbom_policy,
+    refresh_sbom_policy_catalog,
     collect_iso_snapshot,
     monthly_scorecard_capture,
     fetch_exchange_rates,
@@ -145,6 +147,7 @@ WorkerSettings.cron_jobs = [
     cron(check_business_alerts, hour=9, minute=0),
     cron(check_invoice_alerts, hour=9, minute=30),  # Daily — invoice advance + issue reminders
     cron(check_sbom_coverage, minute={0, 15, 30, 45}),  # Every 15 minutes
+    cron(refresh_sbom_policy_catalog, hour=6, minute=0),  # Daily 06:00 UTC — POL09 catalog
     cron(check_sbom_policy, hour=6, minute=30),  # Daily 06:30 UTC — POL09 crypto policy
     cron(collect_iso_snapshot, day=1, hour=6, minute=0),  # Monthly 1st at 6 AM UTC
     cron(monthly_scorecard_capture, day=5, hour=2, minute=0),  # Monthly 5th at 2 AM UTC
