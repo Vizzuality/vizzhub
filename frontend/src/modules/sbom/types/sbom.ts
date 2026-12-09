@@ -238,3 +238,79 @@ export interface ExceptionDecisionInput {
   note: string | null;
   expires_at: string | null;
 }
+
+export interface ProhibitedLibrary {
+  id: string;
+  ecosystem: string;
+  name: string;
+  replacement: string;
+  reason: string;
+  origin: string;
+  added_at: string;
+  added_by_name: string | null;
+}
+
+export interface SupportWindow {
+  component: string;
+  line: string;
+  end_of_support: string | null;
+  source: string;
+}
+
+export interface PolicyCatalog {
+  prohibited: ProhibitedLibrary[];
+  windows: SupportWindow[];
+  windows_refreshed_at: string | null;
+  windows_stale: boolean;
+}
+
+export interface CandidateSignal {
+  kind: string;
+  detail?: string;
+  url?: string | null;
+}
+
+export interface CandidateProject {
+  project_id: string;
+  project_name: string;
+}
+
+export type CandidateStatus = 'pending' | 'approved' | 'dismissed' | 'all';
+
+export interface PolicyCandidate {
+  id: string;
+  ecosystem: string;
+  name: string;
+  signals: CandidateSignal[];
+  evidence: string[];
+  projects: CandidateProject[];
+  status: string;
+  first_seen_at: string;
+  decided_at: string | null;
+  decided_by_name: string | null;
+  note: string | null;
+}
+
+export interface CatalogChange {
+  at: string;
+  actor_name: string | null;
+  action: string;
+  subject: string;
+  detail: string;
+}
+
+export interface CandidateApprovalInput {
+  replacement: string;
+  note: string | null;
+}
+
+export interface CandidateDismissalInput {
+  note: string;
+}
+
+export interface ProhibitedLibraryInput {
+  ecosystem: 'npm' | 'pypi';
+  name: string;
+  replacement: string;
+  reason: string;
+}

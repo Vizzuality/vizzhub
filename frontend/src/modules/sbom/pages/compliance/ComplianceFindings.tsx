@@ -3,8 +3,8 @@ import { Label } from '@/shared/components/ui/label';
 import { NativeSelect } from '@/shared/components/ui/native-select';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
 import { useUrlState } from '@/shared/hooks/useUrlState';
-import { PolicyStatusDot } from '../components/PolicyStatusDot';
-import { usePolicyFindings, usePolicyStatus, useSbomCoverage } from '../hooks/useSbom';
+import { PolicyStatusDot } from '../../components/PolicyStatusDot';
+import { usePolicyFindings, usePolicyStatus, useSbomCoverage } from '../../hooks/useSbom';
 import type {
   PolicyFinding,
   PolicyFindingFilters,
@@ -12,7 +12,7 @@ import type {
   PolicySource,
   PolicyStatus,
   PolicyUncheckedProject,
-} from '../types/sbom';
+} from '../../types/sbom';
 
 const UNCHECKED_REASON: Record<PolicyUncheckedProject['reason'], string> = {
   no_repository: 'no repository linked',
@@ -96,7 +96,7 @@ function FindingRow({ finding }: Readonly<{ finding: PolicyFinding }>): JSX.Elem
   );
 }
 
-export default function SbomPolicy(): JSX.Element {
+export default function ComplianceFindings(): JSX.Element {
   const { state, setState } = useUrlState(urlSchema);
   const filters: PolicyFindingFilters = {
     status: oneOf(STATUSES, state.status),

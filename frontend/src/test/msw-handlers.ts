@@ -943,6 +943,16 @@ export const handlers = [
     HttpResponse.json({ last_run_at: null, failed: [], not_checked: [] }),
   ),
   http.get(`${BASE}/sbom/policy/exceptions`, () => HttpResponse.json([])),
+  http.get(`${BASE}/sbom/policy/catalog/history`, () => HttpResponse.json([])),
+  http.get(`${BASE}/sbom/policy/catalog`, () =>
+    HttpResponse.json({
+      prohibited: [],
+      windows: [],
+      windows_refreshed_at: null,
+      windows_stale: false,
+    }),
+  ),
+  http.get(`${BASE}/sbom/policy/candidates`, () => HttpResponse.json([])),
   http.get(`${BASE}/sbom/projects/:id/platform`, () => HttpResponse.json([])),
   http.post('http://localhost:8000/api/auth/logout', () => {
     return HttpResponse.json({ message: 'Logged out successfully' });

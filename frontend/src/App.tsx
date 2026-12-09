@@ -51,7 +51,12 @@ import ProjectSbom from './modules/sbom/pages/ProjectSbom';
 import SbomPage from './modules/sbom/pages/SbomPage';
 import SbomSearch from './modules/sbom/pages/SbomSearch';
 import SbomCoverage from './modules/sbom/pages/SbomCoverage';
-import SbomPolicy from './modules/sbom/pages/SbomPolicy';
+import ComplianceCandidates from './modules/sbom/pages/compliance/ComplianceCandidates';
+import ComplianceFindings from './modules/sbom/pages/compliance/ComplianceFindings';
+import ComplianceHistory from './modules/sbom/pages/compliance/ComplianceHistory';
+import ComplianceRules from './modules/sbom/pages/compliance/ComplianceRules';
+import PolicyRedirect from './modules/sbom/pages/compliance/PolicyRedirect';
+import SbomCompliance from './modules/sbom/pages/compliance/SbomCompliance';
 import DevstackCatalog from './modules/devstack/pages/Catalog';
 import EntryDetail from './modules/devstack/pages/EntryDetail';
 import IsoDocs from './modules/iso-docs/pages/IsoDocs';
@@ -228,7 +233,13 @@ function AppRoutes(): JSX.Element {
           <Route path="/sbom" element={<SbomPage />}>
             <Route index element={<SbomSearch />} />
             <Route path="coverage" element={<SbomCoverage />} />
-            <Route path="policy" element={<SbomPolicy />} />
+            <Route path="compliance" element={<SbomCompliance />}>
+              <Route index element={<ComplianceFindings />} />
+              <Route path="rules" element={<ComplianceRules />} />
+              <Route path="candidates" element={<ComplianceCandidates />} />
+              <Route path="history" element={<ComplianceHistory />} />
+            </Route>
+            <Route path="policy" element={<PolicyRedirect />} />
           </Route>
           <Route path="/iso/docs" element={<IsoDocs />} />
           <Route path="*" element={<NotFound />} />
@@ -314,7 +325,13 @@ function AppRoutes(): JSX.Element {
             <Route path="/sbom" element={<SbomPage />}>
               <Route index element={<SbomSearch />} />
               <Route path="coverage" element={<SbomCoverage />} />
-              <Route path="policy" element={<SbomPolicy />} />
+              <Route path="compliance" element={<SbomCompliance />}>
+                <Route index element={<ComplianceFindings />} />
+                <Route path="rules" element={<ComplianceRules />} />
+                <Route path="candidates" element={<ComplianceCandidates />} />
+                <Route path="history" element={<ComplianceHistory />} />
+              </Route>
+              <Route path="policy" element={<PolicyRedirect />} />
             </Route>
           </Route>
           <Route

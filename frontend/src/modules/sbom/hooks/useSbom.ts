@@ -3,6 +3,10 @@ import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 import { queryKeys } from '@/core/hooks/queryKeys';
 import { sbomApi } from '../services/sbom';
 import type {
+  CandidateApprovalInput,
+  CandidateDismissalInput,
+  CandidateStatus,
+  CatalogChange,
   CollectorComponent,
   CollectorComponentInput,
   ComponentFilters,
@@ -14,10 +18,13 @@ import type {
   ExceptionRequestInput,
   PlatformService,
   PlatformServiceInput,
+  PolicyCandidate,
+  PolicyCatalog,
   PolicyException,
   PolicyFinding,
   PolicyFindingFilters,
   PolicyRunStatus,
+  ProhibitedLibraryInput,
   ProjectPolicy,
   SbomComponent,
   SbomPageResult,
@@ -272,6 +279,90 @@ export function useRejectPolicyException(): UseMutationResult<
   return useMutation({
     mutationFn: ({ id, body }: DecideExceptionVariables) =>
       sbomApi.rejectPolicyException(id, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePolicyCatalog(): UseQueryResult<PolicyCatalog> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyCatalog(),
+    queryFn: () => sbomApi.getPolicyCatalog(),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function usePolicyCandidates(status: CandidateStatus): UseQueryResult<PolicyCandidate[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyCandidates(status),
+    queryFn: () => sbomApi.getPolicyCandidates(status),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function usePolicyCatalogHistory(): UseQueryResult<CatalogChange[]> {
+  return useQuery({
+    queryKey: queryKeys.sbom.policyCatalogHistory(),
+    queryFn: () => sbomApi.getPolicyCatalogHistory(),
+    placeholderData: keepPreviousData,
+  });
+}
+
+interface ApproveCandidateVariables {
+  id: string;
+  body: CandidateApprovalInput;
+}
+
+export function useApproveCandidate(): UseMutationResult<
+  { already_prohibited: boolean },
+  Error,
+  ApproveCandidateVariables
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ id, body }: ApproveCandidateVariables) => sbomApi.approveCandidate(id, body),
+    onSuccess: invalidate,
+  });
+}
+
+interface DismissCandidateVariables {
+  id: string;
+  body: CandidateDismissalInput;
+}
+
+export function useDismissCandidate(): UseMutationResult<void, Error, DismissCandidateVariables> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ id, body }: DismissCandidateVariables) => sbomApi.dismissCandidate(id, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAddProhibitedLibrary(): UseMutationResult<
+  { id: string },
+  Error,
+  ProhibitedLibraryInput
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: (body: ProhibitedLibraryInput) => sbomApi.addProhibitedLibrary(body),
+    onSuccess: invalidate,
+  });
+}
+
+interface RemoveLibraryVariables {
+  id: string;
+  reason: string;
+}
+
+export function useRemoveProhibitedLibrary(): UseMutationResult<
+  void,
+  Error,
+  RemoveLibraryVariables
+> {
+  const invalidate = useInvalidatePolicy();
+  return useMutation({
+    mutationFn: ({ id, reason }: RemoveLibraryVariables) =>
+      sbomApi.removeProhibitedLibrary(id, reason),
     onSuccess: invalidate,
   });
 }

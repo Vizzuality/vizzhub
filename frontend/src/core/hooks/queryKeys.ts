@@ -307,6 +307,9 @@ export const queryKeys = {
     projectPolicy: (projectId: string) => ['sbom', 'policy', 'project', projectId] as const,
     policyExceptions: (active: boolean | undefined) =>
       ['sbom', 'policy', 'exceptions', active] as const,
+    policyCatalog: () => ['sbom', 'policy', 'catalog'] as const,
+    policyCandidates: (status: string) => ['sbom', 'policy', 'candidates', status] as const,
+    policyCatalogHistory: () => ['sbom', 'policy', 'catalog-history'] as const,
     policyAll: () => ['sbom', 'policy'] as const,
   },
   devstack: {

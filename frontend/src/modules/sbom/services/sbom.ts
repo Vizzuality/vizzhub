@@ -1,5 +1,9 @@
 import api from '@/core/services/client';
 import type {
+  CandidateApprovalInput,
+  CandidateDismissalInput,
+  CandidateStatus,
+  CatalogChange,
   CollectorComponent,
   CollectorComponentInput,
   ComponentFilters,
@@ -10,11 +14,14 @@ import type {
   ExceptionRequestInput,
   EnvironmentName,
   PlatformService,
+  PolicyCandidate,
+  PolicyCatalog,
   PolicyException,
   PolicyFinding,
   PolicyFindingFilters,
   PolicyRunStatus,
   PlatformServiceInput,
+  ProhibitedLibraryInput,
   ProjectPolicy,
   SbomComponent,
   SbomFormat,
@@ -207,5 +214,46 @@ export const sbomApi = {
       body,
     );
     return response.data;
+  },
+
+  getPolicyCatalog: async (): Promise<PolicyCatalog> => {
+    const response = await api.get<PolicyCatalog>('/sbom/policy/catalog');
+    return response.data;
+  },
+
+  getPolicyCandidates: async (status: CandidateStatus): Promise<PolicyCandidate[]> => {
+    const response = await api.get<PolicyCandidate[]>('/sbom/policy/candidates', {
+      params: { status },
+    });
+    return response.data;
+  },
+
+  getPolicyCatalogHistory: async (): Promise<CatalogChange[]> => {
+    const response = await api.get<CatalogChange[]>('/sbom/policy/catalog/history');
+    return response.data;
+  },
+
+  approveCandidate: async (
+    id: string,
+    body: CandidateApprovalInput,
+  ): Promise<{ already_prohibited: boolean }> => {
+    const response = await api.post<{ already_prohibited: boolean }>(
+      `/sbom/policy/candidates/${id}/approve`,
+      body,
+    );
+    return response.data;
+  },
+
+  dismissCandidate: async (id: string, body: CandidateDismissalInput): Promise<void> => {
+    await api.post(`/sbom/policy/candidates/${id}/dismiss`, body);
+  },
+
+  addProhibitedLibrary: async (body: ProhibitedLibraryInput): Promise<{ id: string }> => {
+    const response = await api.post<{ id: string }>('/sbom/policy/catalog/prohibited', body);
+    return response.data;
+  },
+
+  removeProhibitedLibrary: async (id: string, reason: string): Promise<void> => {
+    await api.delete(`/sbom/policy/catalog/prohibited/${id}`, { data: { reason } });
   },
 };

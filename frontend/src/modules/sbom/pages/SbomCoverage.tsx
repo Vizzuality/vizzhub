@@ -37,7 +37,7 @@ function PolicyCell({ row }: Readonly<{ row: CoverageRow }>): JSX.Element {
       <span className="inline-flex items-center gap-2 text-foreground">
         <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" />
         <Link
-          to={`/sbom/policy?project_id=${row.project_id}`}
+          to={`/sbom/compliance?project_id=${row.project_id}`}
           className="whitespace-nowrap underline-offset-2 hover:underline"
         >
           {row.open_findings} open
