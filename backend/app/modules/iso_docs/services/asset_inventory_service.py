@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 from uuid import UUID
 
@@ -54,15 +55,27 @@ def normalize_serial(value: str) -> str:
     return value.strip().upper()
 
 
+def _single(nodes: list[IsoDocNodeDB], what: str) -> IsoDocNodeDB:
+    """Refuse to pick one of several candidates: writes would land on an arbitrary node."""
+    if not nodes:
+        raise HTTPException(status_code=404, detail=f"{what} not found")
+    if len(nodes) > 1:
+        logger.error(
+            "asset_inventory_node_ambiguous",
+            target=what,
+            node_ids=[str(n.id) for n in nodes],
+        )
+        raise HTTPException(status_code=500, detail=f"More than one node backs {what}")
+    return nodes[0]
+
+
 async def _registry_node(db: AsyncSession, type_slug: str) -> IsoDocNodeDB:
-    node = await db.scalar(
+    result = await db.execute(
         select(IsoDocNodeDB)
         .join(RegistryTypeDB, RegistryTypeDB.id == IsoDocNodeDB.registry_type_id)
         .where(IsoDocNodeDB.type == "registry", RegistryTypeDB.slug == type_slug)
     )
-    if node is None:
-        raise HTTPException(status_code=404, detail=f"Registry '{type_slug}' not found")
-    return node
+    return _single(list(result.scalars().all()), f"Registry '{type_slug}'")
 
 
 async def resolve_registries(db: AsyncSession) -> tuple[IsoDocNodeDB, IsoDocNodeDB]:
@@ -75,12 +88,11 @@ async def resolve_registries(db: AsyncSession) -> tuple[IsoDocNodeDB, IsoDocNode
 async def check_read_access(db: AsyncSession, user: TokenData) -> None:
     if is_iso_docs_editor(user):
         return
-    widget_id = await db.scalar(
-        select(IsoDocNodeDB.id).where(IsoDocNodeDB.widget_key == ASSET_INVENTORY_WIDGET_KEY)
+    result = await db.execute(
+        select(IsoDocNodeDB).where(IsoDocNodeDB.widget_key == ASSET_INVENTORY_WIDGET_KEY)
     )
-    if widget_id is None:
-        raise HTTPException(status_code=404, detail="Asset inventory widget not found")
-    await check_user_access(db, widget_id, user)
+    widget = _single(list(result.scalars().all()), "Asset inventory widget")
+    await check_user_access(db, widget.id, user)
 
 
 def _device_from_row(row: RegistryRowDB) -> DeviceResponse | None:
@@ -130,14 +142,27 @@ async def get_device_history(db: AsyncSession, row_id: UUID) -> list[MovementRes
     if device_row is None:
         raise HTTPException(status_code=404, detail="Device not found")
     serial = normalize_serial(str(device_row.data.get("serial_number") or ""))
-    history: list[tuple[str, int, MovementResponse]] = []
-    for row in await _rows(db, movements.id):
+    return await _serial_movements(db, movements.id, serial)
+
+
+async def _serial_movements(db: AsyncSession, node_id: UUID, serial: str) -> list[MovementResponse]:
+    """Valid movements of a serial, oldest first (parsed date, then row order)."""
+    history: list[tuple[dt.date, int, MovementResponse]] = []
+    for row in await _rows(db, node_id):
         if normalize_serial(str(row.data.get("serial") or "")) != serial:
             continue
         if movement := _movement_from_row(row):
-            history.append((str(row.data.get("date")), row.row_index, movement))
+            history.append((movement.date, row.row_index, movement))
     history.sort(key=lambda item: item[:2])
     return [movement for _, _, movement in history]
+
+
+async def list_active_people(db: AsyncSession) -> list[str]:
+    """Display names a holder can take: the exact strings ``ensure_active_user_name`` accepts."""
+    user = aliased(UserDB)
+    name = user_display_name_expr(user)
+    result = await db.execute(select(name).where(user.active.is_(True)).distinct())
+    return sorted((n for n in result.scalars().all() if n), key=str.casefold)
 
 
 async def ensure_active_user_name(db: AsyncSession, name: str) -> None:
@@ -215,13 +240,9 @@ _GONE_STATUSES = {"Retired", "Sold", "Returned"}
 _END_STATUS = {"retired": "Retired", "sold": "Sold", "returned": "Returned"}
 
 
-async def _latest_movement_date(db: AsyncSession, node_id: UUID, serial: str) -> str | None:
-    dates = [
-        str(row.data["date"])
-        for row in await _rows(db, node_id)
-        if row.data.get("date") and normalize_serial(str(row.data.get("serial") or "")) == serial
-    ]
-    return max(dates) if dates else None
+async def _latest_movement_date(db: AsyncSession, node_id: UUID, serial: str) -> dt.date | None:
+    history = await _serial_movements(db, node_id, serial)
+    return max(m.date for m in history) if history else None
 
 
 async def transfer_device(
@@ -247,9 +268,10 @@ async def transfer_device(
     if data.destination == "storage" and status == "Stored":
         raise HTTPException(status_code=409, detail="Device is already stored")
     latest = await _latest_movement_date(db, movements.id, serial)
-    if latest is not None and data.date.isoformat() < latest:
+    if latest is not None and data.date < latest:
         raise HTTPException(
-            status_code=409, detail=f"Date is earlier than the latest movement ({latest})"
+            status_code=409,
+            detail=f"Date is earlier than the latest movement ({latest.isoformat()})",
         )
     if data.to_user is not None:
         await ensure_active_user_name(db, data.to_user)

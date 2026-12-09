@@ -23,7 +23,10 @@ from app.modules.iso_docs.schemas.node import (
 )
 from app.modules.iso_docs.services.managed_registries import (
     MANAGED_DETAIL,
+    descendant_ids_cte,
+    ensure_no_managed_descendant,
     ensure_node_not_managed,
+    ensure_not_duplicate_managed,
 )
 from app.modules.iso_docs.services.tree_service import (
     ensure_unique_slug,
@@ -61,10 +64,7 @@ def _build_tree(nodes: list[IsoDocNodeDB], parent_id: UUID | None = None) -> lis
 
 async def _count_descendants(db: AsyncSession, node_id: UUID) -> int:
     """Count all descendants of a node (recursive CTE)."""
-    base = select(IsoDocNodeDB.id).where(IsoDocNodeDB.parent_id == node_id)
-    cte = base.cte(name="descendants", recursive=True)
-    recursive = select(IsoDocNodeDB.id).where(IsoDocNodeDB.parent_id == cte.c.id)
-    cte = cte.union_all(recursive)
+    cte = descendant_ids_cte(node_id)
     result = await db.execute(select(sa_func.count()).select_from(cte))
     return result.scalar_one()
 
@@ -81,7 +81,14 @@ async def get_tree(db: DBSession, user: CurrentUser) -> list[dict]:
     return _build_tree(nodes)
 
 
-@router.post("/nodes", status_code=201)
+@router.post(
+    "/nodes",
+    status_code=201,
+    responses={
+        400: {"description": "Invalid depth or registry type"},
+        409: {"description": MANAGED_DETAIL},
+    },
+)
 async def create_node(data: NodeCreate, db: DBSession, user: IsoDocsEditor) -> NodeResponse:
     if not await validate_depth(db, data.parent_id):
         raise HTTPException(
@@ -108,6 +115,8 @@ async def create_node(data: NodeCreate, db: DBSession, user: IsoDocsEditor) -> N
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="registry_type_id is only valid for registry nodes",
         )
+
+    await ensure_not_duplicate_managed(db, data.registry_type_id, data.widget_key)
 
     slug = generate_slug(data.title)
     slug = await ensure_unique_slug(db, slug)
@@ -189,6 +198,7 @@ async def delete_node(node_id: UUID, db: DBSession, user: IsoDocsEditor) -> dict
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     await ensure_node_not_managed(db, node)
+    await ensure_no_managed_descendant(db, node_id)
 
     descendant_count = await _count_descendants(db, node_id)
     await db.delete(node)

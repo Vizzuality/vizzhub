@@ -39,6 +39,14 @@ async def get_device_history(
     return await service.get_device_history(db, row_id)
 
 
+@router.get(
+    "/people",
+    responses={403: {"description": "ISO docs editor permission required"}},
+)
+async def list_people(db: DBSession, user: IsoDocsEditor) -> list[str]:
+    return await service.list_active_people(db)
+
+
 @router.post(
     "/devices",
     status_code=status.HTTP_201_CREATED,

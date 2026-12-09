@@ -9,7 +9,10 @@ from httpx._transports.asgi import ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
+from app.core.models.user import UserDB
 from app.main import app
+from app.modules.iso_docs.models.node import IsoDocNodeDB
+from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from tests.iso_docs.asset_inventory_fixtures import seed_asset_inventory
 from tests.iso_docs.test_classification_access import REGULAR_TOKEN, _override_user
 
@@ -79,3 +82,75 @@ async def test_devices_forbidden_for_non_editor_outside_visible_roots(
             app.dependency_overrides[get_current_user] = previous
     assert resp.status_code == 403
     assert history.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_people_lists_active_display_names_for_editor(
+    client: AsyncClient, db_session: AsyncSession, seeded: dict
+):
+    db_session.add_all(
+        [
+            UserDB(
+                email="gone.test@example.com", first_name="Gone", last_name="Test", active=False
+            ),
+            UserDB(email="legacy.test@example.com", name="Legacy Name", active=True),
+            UserDB(email="bare.test@example.com", active=True),
+        ]
+    )
+    await db_session.commit()
+    resp = await client.get(f"{BASE}/people")
+    assert resp.status_code == 200, resp.text
+    people = resp.json()
+    assert {"Ana Test", "Bea Test", "Legacy Name", "bare.test@example.com"} <= set(people)
+    assert "Gone Test" not in people
+    assert people == sorted(people, key=str.casefold)
+
+
+@pytest.mark.asyncio
+async def test_people_forbidden_for_non_editor(seeded: dict):
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = _override_user(REGULAR_TOKEN)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.get(f"{BASE}/people")
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            app.dependency_overrides[get_current_user] = previous
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_device_history_sorts_on_parsed_dates(
+    client: AsyncClient, db_session: AsyncSession, seeded: dict
+):
+    db_session.add(
+        RegistryRowDB(
+            node_id=seeded["movements_node"].id,
+            row_index=5,
+            # Epoch seconds: a raw-string sort would put it first, the parsed date is the latest.
+            data={"date": 1767225600, "serial": "AAA111", "status": "Stored"},
+        )
+    )
+    await db_session.commit()
+    resp = await client.get(f"{BASE}/devices/{seeded['rows']['AAA111'].id}/history")
+    assert resp.status_code == 200, resp.text
+    assert [m["date"] for m in resp.json()] == ["2025-01-10", "2025-06-01", "2026-01-01"]
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_registry_node_is_refused(
+    client: AsyncClient, db_session: AsyncSession, seeded: dict
+):
+    db_session.add(
+        IsoDocNodeDB(
+            title="Equipments copy",
+            slug="equipments-copy",
+            type="registry",
+            registry_type_id=seeded["equipments_node"].registry_type_id,
+        )
+    )
+    await db_session.commit()
+    resp = await client.get(f"{BASE}/devices")
+    assert resp.status_code == 500

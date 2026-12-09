@@ -1,5 +1,7 @@
 """Managed asset-inventory registries reject generic REST writes."""
 
+from uuid import UUID
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
@@ -9,6 +11,7 @@ from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.models.registry_type import RegistryTypeDB
 from app.modules.iso_docs.services.managed_registries import (
+    ASSET_INVENTORY_WIDGET_KEY,
     EQUIPMENTS_TYPE_SLUG,
     MANAGED_DETAIL,
 )
@@ -178,3 +181,84 @@ async def test_reorder_managed_node_within_same_parent_is_allowed(
         json={"items": [{"id": managed_setup["node_id"], "parent_id": None, "position": 5}]},
     )
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_delete_ancestor_of_managed_node_returns_409(
+    client: AsyncClient, db_session: AsyncSession, managed_setup: dict
+):
+    group = (await client.post("/api/iso-docs/nodes", json={"title": "G", "type": "group"})).json()
+    sub = (
+        await client.post(
+            "/api/iso-docs/nodes", json={"title": "Sub", "type": "group", "parent_id": group["id"]}
+        )
+    ).json()
+    node = await db_session.get(IsoDocNodeDB, UUID(managed_setup["node_id"]))
+    node.parent_id = UUID(sub["id"])
+    await db_session.commit()
+
+    _assert_managed(await client.delete(f"/api/iso-docs/nodes/{group['id']}"))
+    _assert_managed(await client.delete(f"/api/iso-docs/nodes/{sub['id']}"))
+    tree = await client.get("/api/iso-docs/tree")
+    assert group["id"] in [n["id"] for n in tree.json()]
+
+
+@pytest.mark.asyncio
+async def test_delete_ancestor_of_managed_widget_returns_409(
+    client: AsyncClient, db_session: AsyncSession, managed_setup: dict
+):
+    group = (await client.post("/api/iso-docs/nodes", json={"title": "G", "type": "group"})).json()
+    db_session.add(
+        IsoDocNodeDB(
+            title="Widget",
+            slug="widget",
+            type="widget",
+            widget_key=ASSET_INVENTORY_WIDGET_KEY,
+            parent_id=UUID(group["id"]),
+        )
+    )
+    await db_session.commit()
+    _assert_managed(await client.delete(f"/api/iso-docs/nodes/{group['id']}"))
+
+
+@pytest.mark.asyncio
+async def test_delete_ancestor_without_managed_descendants_still_works(
+    client: AsyncClient, managed_setup: dict
+):
+    group = (await client.post("/api/iso-docs/nodes", json={"title": "G", "type": "group"})).json()
+    await client.post(
+        "/api/iso-docs/nodes", json={"title": "P", "type": "page", "parent_id": group["id"]}
+    )
+    resp = await client.delete(f"/api/iso-docs/nodes/{group['id']}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deleted_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_create_second_managed_registry_node_returns_409(
+    client: AsyncClient, managed_setup: dict
+):
+    resp = await client.post(
+        "/api/iso-docs/nodes",
+        json={"title": "Copy", "type": "registry", "registry_type_id": managed_setup["type_id"]},
+    )
+    _assert_managed(resp)
+    plain = await client.post(
+        "/api/iso-docs/nodes",
+        json={
+            "title": "Copy",
+            "type": "registry",
+            "registry_type_id": managed_setup["plain_type_id"],
+        },
+    )
+    assert plain.status_code == 201, plain.text
+
+
+@pytest.mark.asyncio
+async def test_create_second_asset_inventory_widget_returns_409(
+    client: AsyncClient, managed_setup: dict
+):
+    body = {"title": "W", "type": "widget", "widget_key": ASSET_INVENTORY_WIDGET_KEY}
+    first = await client.post("/api/iso-docs/nodes", json=body)
+    assert first.status_code == 201, first.text
+    _assert_managed(await client.post("/api/iso-docs/nodes", json=body))
