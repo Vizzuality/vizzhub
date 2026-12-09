@@ -357,9 +357,16 @@ class SupportWindow(BaseModel):
     source: str
 
 
+class WindowComponentFreshness(BaseModel):
+    component: str
+    refreshed_at: datetime | None
+    stale: bool
+
+
 class PolicyCatalog(BaseModel):
     prohibited: list[ProhibitedLibrary]
     windows: list[SupportWindow]
+    window_components: list[WindowComponentFreshness]
     windows_refreshed_at: datetime | None
     windows_stale: bool
 

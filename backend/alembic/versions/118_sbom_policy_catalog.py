@@ -184,7 +184,7 @@ def upgrade() -> None:
             (name, description, category, channel_type, schedule, is_enabled, config_json)
         VALUES (
             '{ALERT_NAME}',
-            'Notifies leadership when the weekly refresh finds a new prohibited-library candidate.',
+            'Notifies leadership when the daily refresh finds a new prohibited-library candidate.',
             'security',
             'leadership',
             'event',

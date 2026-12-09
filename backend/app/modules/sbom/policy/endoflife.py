@@ -7,6 +7,7 @@ import httpx
 import structlog
 
 from app.modules.sbom.policy.catalog import CatalogSourceError
+from app.modules.sbom.policy.rules import is_valid_line
 
 logger = structlog.get_logger()
 
@@ -18,6 +19,7 @@ ENDOFLIFE_PRODUCTS = {
     "alpine": "alpine-linux",
 }
 ENDOFLIFE_URL = "https://endoflife.date/api/{product}.json"
+_COMPONENT_BY_PRODUCT = {product: component for component, product in ENDOFLIFE_PRODUCTS.items()}
 
 
 def _parse_eol(value: Any) -> tuple[bool, date | None]:
@@ -42,12 +44,20 @@ async def fetch_cycles(client: httpx.AsyncClient, product: str) -> list[tuple[st
     if not isinstance(payload, list):
         raise CatalogSourceError(f"endoflife.date returned an unexpected shape for {product}")
 
+    component = _COMPONENT_BY_PRODUCT.get(product, product)
     cycles: list[tuple[str, date | None]] = []
+    seen: set[str] = set()
     for entry in payload:
         cycle = entry.get("cycle") if isinstance(entry, dict) else None
         usable, eol = _parse_eol(entry.get("eol")) if isinstance(entry, dict) else (False, None)
-        if not isinstance(cycle, str) or not usable:
-            logger.warning("sbom_catalog_cycle_skipped", product=product, cycle=str(cycle))
+        if not isinstance(cycle, str) or not usable or not is_valid_line(component, cycle):
+            logger.warning("sbom_catalog_cycle_skipped", product=product, cycle=str(cycle)[:40])
             continue
+        if cycle in seen:
+            logger.warning(
+                "sbom_catalog_cycle_skipped", product=product, cycle=cycle, reason="duplicate"
+            )
+            continue
+        seen.add(cycle)
         cycles.append((cycle, eol))
     return cycles

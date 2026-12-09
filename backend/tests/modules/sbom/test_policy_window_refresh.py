@@ -12,7 +12,10 @@ from app.modules.sbom.models.policy_catalog import (
 )
 from app.modules.sbom.policy.catalog import CatalogSourceError
 from app.modules.sbom.policy.endoflife import fetch_cycles
-from app.modules.sbom.policy.window_refresh import refresh_support_windows, windows_last_refreshed
+from app.modules.sbom.policy.window_refresh import (
+    refresh_support_windows,
+    windows_refreshed_by_component,
+)
 
 NOW = datetime(2026, 12, 9, 6, 0, tzinfo=UTC)
 OLD = datetime(2026, 1, 1, tzinfo=UTC)
@@ -153,11 +156,54 @@ async def test_fetch_cycles_rejects_non_list() -> None:
 
 
 @pytest.mark.asyncio
-async def test_windows_last_refreshed(db_session: AsyncSession) -> None:
-    assert await windows_last_refreshed(db_session) is None
+async def test_windows_refreshed_by_component(db_session: AsyncSession) -> None:
+    components = {"node", "python", "debian", "ubuntu", "alpine"}
+    assert await windows_refreshed_by_component(db_session) == dict.fromkeys(components)
     db_session.add(_window("python", "3.9", date(2025, 10, 31), "seed"))
+    db_session.add(_window("node", "20", date(2026, 4, 30), "endoflife.date"))
     await db_session.flush()
-    assert await windows_last_refreshed(db_session) is None
-    async with _client(FEEDS) as client:
+    refreshed = await windows_refreshed_by_component(db_session)
+    assert refreshed["python"] is None
+    assert refreshed["node"] == OLD
+    async with _client(FEEDS, failing={"debian"}) as client:
         await refresh_support_windows(db_session, client, NOW)
-    assert await windows_last_refreshed(db_session) == NOW
+    refreshed = await windows_refreshed_by_component(db_session)
+    assert refreshed["python"] == NOW and refreshed["node"] == NOW
+    assert refreshed["debian"] is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_cycles_skips_lines_outside_the_component_format(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    feeds = {"nodejs": [{"cycle": "24", "eol": False}, {"cycle": "v25-next", "eol": False}]}
+    async with _client(feeds) as client:
+        cycles = await fetch_cycles(client, "nodejs")
+    assert cycles == [("24", None)]
+    assert "sbom_catalog_cycle_skipped" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_duplicate_cycle_keeps_the_first(db_session: AsyncSession) -> None:
+    feeds = {
+        **FEEDS,
+        "python": [
+            {"cycle": "3.15", "eol": "2031-10-31"},
+            {"cycle": "3.15", "eol": "2032-01-01"},
+        ],
+    }
+    async with _client(feeds) as client:
+        result = await refresh_support_windows(db_session, client, NOW)
+    await db_session.flush()
+    assert (await _rows(db_session))[("python", "3.15")].end_of_support == date(2031, 10, 31)
+    assert result.added == 5
+
+
+@pytest.mark.asyncio
+async def test_failed_component_logs_the_error_type(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with _client(FEEDS, failing={"debian"}) as client:
+        await refresh_support_windows(db_session, client, NOW)
+    assert "sbom_catalog_refresh_failed" in caplog.text
+    assert "HTTPStatusError" in caplog.text

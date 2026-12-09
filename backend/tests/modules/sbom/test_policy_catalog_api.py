@@ -93,7 +93,30 @@ async def test_approve_adds_rule_and_logs(client: AsyncClient, db_session: Async
     assert candidate.status == "approved"
     [change] = await _changes(db_session)
     assert (change.action, change.subject) == ("library_added", "npm:Left_Pad")
+    assert change.detail == "Approved candidate (signals: deprecated). Replacement: String.padStart"
     assert (await load_catalog(db_session)).prohibited[("npm", "left-pad")] == "Left_Pad"
+
+
+@pytest.mark.usefixtures("admin")
+async def test_approve_log_carries_signals_and_note(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    candidate = await _candidate(db_session, "old-crypto")
+    candidate.signals = [
+        {"kind": "deprecated", "detail": "gone", "url": None},
+        {"kind": "unmaintained", "detail": "old", "url": None},
+    ]
+    await db_session.flush()
+    response = await client.post(
+        f"{BASE}/candidates/{candidate.id}/approve",
+        json={"replacement": "node:crypto", "note": "Weak hashing"},
+    )
+    assert response.status_code == 200
+    [change] = await _changes(db_session)
+    assert change.detail == (
+        "Approved candidate (signals: deprecated, unmaintained). "
+        "Replacement: node:crypto. Note: Weak hashing"
+    )
 
 
 @pytest.mark.usefixtures("admin")
@@ -148,6 +171,8 @@ async def test_manual_add_rejects_normalized_duplicate(
     row = await db_session.get(SbomPolicyProhibitedLibraryDB, UUID(response.json()["id"]))
     assert row is not None
     assert (row.name, row.display_name, row.origin) == ("other-lib", "Other_Lib", "manual")
+    [change] = await _changes(db_session)
+    assert change.detail == "Reason: y. Replacement: x"
 
 
 @pytest.mark.usefixtures("admin")
@@ -208,21 +233,45 @@ async def test_window_unknown_component(client: AsyncClient) -> None:
 
 
 @pytest.mark.usefixtures("admin")
+@pytest.mark.parametrize(
+    "path", ["node/v24", "python/3.10.1", "python/next", "ubuntu/24", "alpine/" + "3" * 40]
+)
+async def test_window_line_must_match_the_component_format(
+    client: AsyncClient, db_session: AsyncSession, path: str
+) -> None:
+    response = await client.put(
+        f"{BASE}/catalog/windows/{path}", json={"end_of_support": None, "reason": "x"}
+    )
+    assert response.status_code == 400
+    assert (await db_session.scalars(select(SbomPolicySupportWindowDB))).all() == []
+
+
+def _endoflife_window(component: str, line: str, age: timedelta) -> SbomPolicySupportWindowDB:
+    return SbomPolicySupportWindowDB(
+        component=component,
+        line=line,
+        end_of_support=None,
+        source="endoflife.date",
+        refreshed_at=datetime.now(UTC) - age,
+    )
+
+
+@pytest.mark.usefixtures("admin")
 async def test_catalog_reports_stale_windows(client: AsyncClient, db_session: AsyncSession) -> None:
     empty = (await client.get(f"{BASE}/catalog")).json()
     assert empty["windows_stale"] is True
     assert empty["windows_refreshed_at"] is None
+    assert [c["component"] for c in empty["window_components"]] == [
+        "alpine",
+        "debian",
+        "node",
+        "python",
+        "ubuntu",
+    ]
+    assert all(c["stale"] and c["refreshed_at"] is None for c in empty["window_components"])
 
     await _library(db_session)
-    db_session.add(
-        SbomPolicySupportWindowDB(
-            component="node",
-            line="22",
-            end_of_support=date(2027, 4, 30),
-            source="endoflife.date",
-            refreshed_at=datetime.now(UTC) - timedelta(days=8),
-        )
-    )
+    db_session.add(_endoflife_window("node", "22", timedelta(days=8)))
     await db_session.flush()
     stale = (await client.get(f"{BASE}/catalog")).json()
     assert stale["windows_stale"] is True
@@ -232,18 +281,61 @@ async def test_catalog_reports_stale_windows(client: AsyncClient, db_session: As
     await client.put(
         f"{BASE}/catalog/windows/node/22", json={"end_of_support": "2027-04-30", "reason": "x"}
     )
-    assert (await client.get(f"{BASE}/catalog")).json()["windows_stale"] is True
-    db_session.add(
-        SbomPolicySupportWindowDB(
-            component="python",
-            line="3.15",
-            end_of_support=None,
-            source="endoflife.date",
-            refreshed_at=datetime.now(UTC),
-        )
+    node = next(
+        c
+        for c in (await client.get(f"{BASE}/catalog")).json()["window_components"]
+        if c["component"] == "node"
     )
+    assert (node["stale"], node["refreshed_at"]) == (True, None)
+
+
+@pytest.mark.usefixtures("admin")
+async def test_catalog_staleness_is_per_component(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    for component, line in (
+        ("node", "24"),
+        ("python", "3.15"),
+        ("debian", "13"),
+        ("ubuntu", "26.04"),
+    ):
+        db_session.add(_endoflife_window(component, line, timedelta(days=1)))
+    db_session.add(_endoflife_window("alpine", "3.23", timedelta(days=9)))
     await db_session.flush()
-    assert (await client.get(f"{BASE}/catalog")).json()["windows_stale"] is False
+
+    body = (await client.get(f"{BASE}/catalog")).json()
+    by_component = {c["component"]: c for c in body["window_components"]}
+    assert by_component["alpine"]["stale"] is True
+    assert by_component["node"]["stale"] is False
+    assert body["windows_stale"] is True
+    assert body["windows_refreshed_at"] == by_component["alpine"]["refreshed_at"]
+
+    db_session.add(_endoflife_window("alpine", "3.22", timedelta(days=1)))
+    await db_session.flush()
+    body = (await client.get(f"{BASE}/catalog")).json()
+    assert body["windows_stale"] is False
+    assert not any(c["stale"] for c in body["window_components"])
+
+
+@pytest.mark.usefixtures("admin")
+async def test_catalog_orders_lines_numerically(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    for line in ("3.9", "3.16", "3.10"):
+        db_session.add(_endoflife_window("python", line, timedelta(days=1)))
+    db_session.add(_endoflife_window("python", "next", timedelta(days=1)))
+    db_session.add(_endoflife_window("node", "9", timedelta(days=1)))
+    db_session.add(_endoflife_window("node", "10", timedelta(days=1)))
+    await db_session.flush()
+    windows = (await client.get(f"{BASE}/catalog")).json()["windows"]
+    assert [(w["component"], w["line"]) for w in windows] == [
+        ("node", "9"),
+        ("node", "10"),
+        ("python", "3.9"),
+        ("python", "3.10"),
+        ("python", "3.16"),
+        ("python", "next"),
+    ]
 
 
 @pytest.mark.usefixtures("admin")

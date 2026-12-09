@@ -17,13 +17,15 @@ from app.modules.sbom.models.policy_catalog import (
     SbomPolicySupportWindowDB,
 )
 from app.modules.sbom.policy.endoflife import ENDOFLIFE_PRODUCTS
-from app.modules.sbom.policy.window_refresh import windows_last_refreshed
+from app.modules.sbom.policy.rules import is_valid_line, line_key
+from app.modules.sbom.policy.window_refresh import windows_refreshed_by_component
 from app.modules.sbom.schemas import (
     CatalogChange,
     PolicyCandidate,
     PolicyCatalog,
     ProhibitedLibrary,
     SupportWindow,
+    WindowComponentFreshness,
 )
 from app.modules.sbom.services.cyclonedx import normalize_name
 
@@ -44,6 +46,10 @@ class UnknownComponentError(Exception):
     pass
 
 
+class InvalidLineError(Exception):
+    pass
+
+
 def _log_change(db: AsyncSession, actor_id: UUID, action: str, subject: str, detail: str) -> None:
     db.add(
         SbomPolicyCatalogChangeDB(
@@ -51,6 +57,14 @@ def _log_change(db: AsyncSession, actor_id: UUID, action: str, subject: str, det
         )
     )
     logger.info(f"sbom_catalog_{action}", user_id=str(actor_id), subject=subject)
+
+
+def _window_sort_key(
+    window: SbomPolicySupportWindowDB,
+) -> tuple[str, bool, tuple[int, ...], str]:
+    """Component, then numeric line order; lines that are not dotted integers go last."""
+    key = line_key(window.line)
+    return window.component, key is None, key or (), window.line
 
 
 async def _active_library(
@@ -88,18 +102,19 @@ async def get_catalog(db: AsyncSession, now: datetime) -> PolicyCatalog:
         )
         for lib, adder_name in rows
     ]
-    windows = (
-        (
-            await db.execute(
-                select(SbomPolicySupportWindowDB).order_by(
-                    SbomPolicySupportWindowDB.component, SbomPolicySupportWindowDB.line
-                )
-            )
-        )
-        .scalars()
-        .all()
+    windows = sorted(
+        (await db.execute(select(SbomPolicySupportWindowDB))).scalars().all(),
+        key=_window_sort_key,
     )
-    refreshed = await windows_last_refreshed(db)
+    freshness = [
+        WindowComponentFreshness(
+            component=component,
+            refreshed_at=at,
+            stale=at is None or now - at > WINDOWS_STALE_AFTER,
+        )
+        for component, at in sorted((await windows_refreshed_by_component(db)).items())
+    ]
+    dates = [f.refreshed_at for f in freshness]
     return PolicyCatalog(
         prohibited=prohibited,
         windows=[
@@ -108,8 +123,9 @@ async def get_catalog(db: AsyncSession, now: datetime) -> PolicyCatalog:
             )
             for w in windows
         ],
-        windows_refreshed_at=refreshed,
-        windows_stale=refreshed is None or now - refreshed > WINDOWS_STALE_AFTER,
+        window_components=freshness,
+        windows_refreshed_at=None if None in dates else min(d for d in dates if d is not None),
+        windows_stale=any(f.stale for f in freshness),
     )
 
 
@@ -179,6 +195,14 @@ def _signal_reason(candidate: SbomPolicyCandidateDB) -> str:
     return "; ".join(d for d in details if d) or "Proposed by the candidate scan"
 
 
+def _approval_detail(candidate: SbomPolicyCandidateDB, replacement: str, note: str | None) -> str:
+    kinds = [str(s["kind"]) for s in candidate.signals if isinstance(s, dict) and s.get("kind")]
+    detail = (
+        f"Approved candidate (signals: {', '.join(kinds) or 'none'}). Replacement: {replacement}"
+    )
+    return f"{detail}. Note: {note}" if note else detail
+
+
 async def approve_candidate(
     db: AsyncSession, candidate_id: UUID, actor_id: UUID, replacement: str, note: str | None
 ) -> bool:
@@ -205,7 +229,7 @@ async def approve_candidate(
             actor_id,
             "library_added",
             f"{candidate.ecosystem}:{candidate.display_name}",
-            f"Replacement: {replacement}",
+            _approval_detail(candidate, replacement, note),
         )
     candidate.status = "approved"
     candidate.decided_by_id = actor_id
@@ -256,7 +280,13 @@ async def add_library(
         added_at=datetime.now(UTC),
     )
     db.add(library)
-    _log_change(db, actor_id, "library_added", f"{ecosystem}:{name}", f"Replacement: {replacement}")
+    _log_change(
+        db,
+        actor_id,
+        "library_added",
+        f"{ecosystem}:{name}",
+        f"Reason: {reason}. Replacement: {replacement}",
+    )
     await db.flush()
     return library.id
 
@@ -282,6 +312,8 @@ async def set_manual_window(
 ) -> SupportWindow:
     if component not in ENDOFLIFE_PRODUCTS:
         raise UnknownComponentError
+    if not is_valid_line(component, line):
+        raise InvalidLineError
     now = datetime.now(UTC)
     row = await db.scalar(
         select(SbomPolicySupportWindowDB).where(

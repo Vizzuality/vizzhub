@@ -22,8 +22,20 @@ def release_line(component: str, version: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _line_key(line: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in line.split("."))
+MAX_LINE_LENGTH = 20
+
+
+def is_valid_line(component: str, line: str) -> bool:
+    """True when `line` is exactly a release line of `component` (e.g. "3.12", not "3.12.1")."""
+    return len(line) <= MAX_LINE_LENGTH and release_line(component, line) == line
+
+
+def line_key(line: str) -> tuple[int, ...] | None:
+    """Numeric sort key of a release line; None when the line is not dotted integers."""
+    try:
+        return tuple(int(part) for part in line.split("."))
+    except ValueError:
+        return None
 
 
 def end_of_support(
@@ -38,8 +50,9 @@ def end_of_support(
     lines = windows.get(component, {})
     if line in lines:
         return lines[line]
-    dated = {k: v for k, v in lines.items() if v is not None}
-    if not dated:
+    asked = line_key(line)
+    dated = {key: v for k, v in lines.items() if v is not None and (key := line_key(k))}
+    if asked is None or not dated:
         return None
-    oldest = min(dated, key=_line_key)
-    return dated[oldest] if _line_key(line) < _line_key(oldest) else None
+    oldest = min(dated)
+    return dated[oldest] if asked < oldest else None

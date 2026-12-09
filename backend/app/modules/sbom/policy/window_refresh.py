@@ -56,7 +56,12 @@ async def refresh_support_windows(
 
     for component, outcome in zip(components, fetched, strict=True):
         if isinstance(outcome, CatalogSourceError):
-            logger.warning("sbom_catalog_refresh_failed", component=component)
+            cause = outcome.__cause__ or outcome
+            logger.warning(
+                "sbom_catalog_refresh_failed",
+                component=component,
+                error_type=type(cause).__name__,
+            )
             result.failed_components.append(component)
             continue
         if isinstance(outcome, BaseException):
@@ -121,9 +126,17 @@ async def refresh_support_windows(
     return result
 
 
-async def windows_last_refreshed(db: AsyncSession) -> datetime | None:
-    return await db.scalar(
-        select(func.max(SbomPolicySupportWindowDB.refreshed_at)).where(
-            SbomPolicySupportWindowDB.source == SOURCE
+async def windows_refreshed_by_component(db: AsyncSession) -> dict[str, datetime | None]:
+    """Latest endoflife.date refresh per component; None for components never refreshed."""
+    rows = await db.execute(
+        select(
+            SbomPolicySupportWindowDB.component, func.max(SbomPolicySupportWindowDB.refreshed_at)
         )
+        .where(SbomPolicySupportWindowDB.source == SOURCE)
+        .group_by(SbomPolicySupportWindowDB.component)
     )
+    refreshed: dict[str, datetime | None] = dict.fromkeys(ENDOFLIFE_PRODUCTS)
+    for component, at in rows.all():
+        if component in refreshed:
+            refreshed[component] = at
+    return refreshed

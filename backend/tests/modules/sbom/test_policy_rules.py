@@ -3,7 +3,7 @@ from datetime import date
 from app.modules.sbom.policy.catalog import catalog_from_rows
 from app.modules.sbom.policy.catalog_seed import seed_catalog_rows
 from app.modules.sbom.policy.rules import end_of_support as _end_of_support
-from app.modules.sbom.policy.rules import release_line
+from app.modules.sbom.policy.rules import is_valid_line, release_line
 
 SUPPORT_WINDOWS = catalog_from_rows(*seed_catalog_rows()).windows
 
@@ -62,3 +62,32 @@ def test_supplier_dates_for_odd_and_old_lines() -> None:
 def test_ubuntu_interim_lines_are_listed() -> None:
     for line in ("23.10", "24.10", "25.04", "25.10"):
         assert end_of_support("ubuntu", line) is not None, line
+
+
+def test_is_valid_line_requires_the_whole_line_format() -> None:
+    assert is_valid_line("node", "24")
+    assert is_valid_line("python", "3.10")
+    assert is_valid_line("ubuntu", "24.04")
+    assert is_valid_line("alpine", "3.23")
+    assert is_valid_line("debian", "13")
+    assert not is_valid_line("node", "v24")
+    assert not is_valid_line("node", "24.1")
+    assert not is_valid_line("python", "3.10.1")
+    assert not is_valid_line("python", "next")
+    assert not is_valid_line("ubuntu", "24")
+    assert not is_valid_line("rust", "1.80")
+
+
+def test_unparseable_stored_lines_are_ignored() -> None:
+    windows = {"python": {"3.9": date(2025, 10, 31), "next": date(2020, 1, 1)}}
+    assert _end_of_support(windows, "python", "3.8") == date(2025, 10, 31)
+    assert _end_of_support(windows, "python", "3.12") is None
+    assert _end_of_support(windows, "python", "next") == date(2020, 1, 1)
+    assert _end_of_support(windows, "python", "beta") is None
+    assert _end_of_support({"python": {"next": date(2020, 1, 1)}}, "python", "3.8") is None
+
+
+def test_seed_lines_match_the_component_format() -> None:
+    for component, lines in SUPPORT_WINDOWS.items():
+        for line in lines:
+            assert is_valid_line(component, line), (component, line)

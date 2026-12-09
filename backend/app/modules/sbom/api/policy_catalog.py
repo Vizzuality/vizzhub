@@ -26,7 +26,7 @@ router = APIRouter()
 
 ViewUser = Annotated[TokenData, Depends(require_permission(Action.SBOM_VIEW))]
 
-_ERR_400 = {"description": "Invalid body, filter or unknown component"}
+_ERR_400 = {"description": "Invalid body, filter, unknown component or malformed line"}
 _ERR_403 = {"description": "Missing permission"}
 _ERR_404 = {"description": "Candidate or library not found"}
 _ERR_409_CANDIDATE = {"description": "Candidate already decided"}
@@ -138,3 +138,7 @@ async def put_window(
         )
     except catalog_service.UnknownComponentError:
         raise _http(status.HTTP_400_BAD_REQUEST, "Unknown component") from None
+    except catalog_service.InvalidLineError:
+        raise _http(
+            status.HTTP_400_BAD_REQUEST, "Line does not match the component's release format"
+        ) from None
