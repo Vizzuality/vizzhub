@@ -27,6 +27,7 @@ from app.modules.sbom.policy.github_source import (
     RepositoryRateLimitedError,
     repository_observations,
 )
+from app.modules.sbom.policy.observed_packages import record_observed_packages
 from app.modules.sbom.policy.status import STATE_EXCEPTED, STATE_OVERDUE
 from app.modules.sbom.scope import sbom_project_scope
 from app.utils.slack import get_slack_bot_token, get_slack_leadership_channel
@@ -118,7 +119,9 @@ async def _check_project(
             rate_limited=isinstance(exc, RepositoryRateLimitedError),
         )
 
-    violations = evaluate(merge_sources(deployed, repository), now.astimezone(UTC).date(), catalog)
+    merged = merge_sources(deployed, repository)
+    violations = evaluate(merged, now.astimezone(UTC).date(), catalog)
+    await record_observed_packages(db, project.id, merged, now)
     changes = await reconcile_project(db, project.id, violations, now)
     await record_project_status(
         db,
