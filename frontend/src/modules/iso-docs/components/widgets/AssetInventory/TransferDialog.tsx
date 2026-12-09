@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/shared/components/ui/dialog';
-import { UserPicker } from '../../UserPicker';
+import { PersonPicker } from './PersonPicker';
 import { useTransferDevice } from '../../../hooks/useAssetInventory';
 import type {
   DeviceResponse,
@@ -112,7 +112,7 @@ export function TransferDialog({ device, open, onOpenChange }: TransferDialogPro
           {destination === 'person' && (
             <div className="space-y-1.5">
               <Label>Hand over to</Label>
-              <UserPicker value={toUser} onSelect={setToUser} />
+              <PersonPicker value={toUser} onSelect={setToUser} />
             </div>
           )}
 

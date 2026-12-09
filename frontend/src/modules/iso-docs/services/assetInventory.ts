@@ -7,9 +7,15 @@ import type {
   TransferRequest,
 } from '../types/assetInventory';
 
-const BASE = '/iso-docs/asset-inventory/devices';
+const ROOT = '/iso-docs/asset-inventory';
+const BASE = `${ROOT}/devices`;
 
 export const assetInventoryApi = {
+  listPeople: async (): Promise<string[]> => {
+    const { data } = await api.get<string[]>(`${ROOT}/people`);
+    return data;
+  },
+
   listDevices: async (): Promise<DeviceResponse[]> => {
     const { data } = await api.get<DeviceResponse[]>(BASE);
     return data;

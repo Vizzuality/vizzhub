@@ -57,8 +57,8 @@ vi.mock('../../../../hooks/useAssetInventory', () => ({
   useUpdateDevice: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
-vi.mock('../../../UserPicker', () => ({
-  UserPicker: ({ value }: { value: string | null }) => <span>{value ?? 'Select user...'}</span>,
+vi.mock('../PersonPicker', () => ({
+  PersonPicker: ({ value }: { value: string | null }) => <span>{value ?? 'Select user...'}</span>,
 }));
 
 import AssetInventory from '../AssetInventory';

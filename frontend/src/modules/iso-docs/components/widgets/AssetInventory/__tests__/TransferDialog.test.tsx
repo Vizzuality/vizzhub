@@ -10,8 +10,8 @@ vi.mock('../../../../hooks/useAssetInventory', () => ({
   useTransferDevice: () => ({ mutateAsync, isPending: false }),
 }));
 
-vi.mock('../../../UserPicker', () => ({
-  UserPicker: ({ value, onSelect }: { value: string | null; onSelect: (n: string) => void }) => (
+vi.mock('../PersonPicker', () => ({
+  PersonPicker: ({ value, onSelect }: { value: string | null; onSelect: (n: string) => void }) => (
     <input
       aria-label="Select person"
       value={value ?? ''}

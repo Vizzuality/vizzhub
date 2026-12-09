@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/shared/components/ui/dialog';
-import { UserPicker } from '../../UserPicker';
+import { PersonPicker } from './PersonPicker';
 import { useCreateDevice } from '../../../hooks/useAssetInventory';
 import { emptyToNull, errorDetail, todayIso } from './utils';
 
@@ -166,7 +166,7 @@ export function NewDeviceDialog({ open, onOpenChange, owners }: NewDeviceDialogP
               </label>
             </div>
             {!form.toStorage && (
-              <UserPicker value={form.holder} onSelect={(name) => update({ holder: name })} />
+              <PersonPicker value={form.holder} onSelect={(name) => update({ holder: name })} />
             )}
           </div>
 

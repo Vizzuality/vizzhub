@@ -41,6 +41,13 @@ export function useDevices(): UseQueryResult<DeviceResponse[]> {
   });
 }
 
+export function useAssetPeople(): UseQueryResult<string[]> {
+  return useQuery({
+    queryKey: queryKeys.isoDocs.assetPeople,
+    queryFn: assetInventoryApi.listPeople,
+  });
+}
+
 export function useDeviceHistory(rowId: string | null): UseQueryResult<MovementResponse[]> {
   return useQuery({
     queryKey: queryKeys.isoDocs.assetDeviceHistory(rowId ?? ''),

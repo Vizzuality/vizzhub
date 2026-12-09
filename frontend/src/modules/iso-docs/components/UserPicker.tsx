@@ -17,7 +17,7 @@ import { Button } from '@/shared/components/ui/button';
 import { useUsers } from '@/core/hooks/useUsers';
 import { getFullName } from '@/utils/formatters';
 
-interface UserPickerProps {
+export interface UserPickerProps {
   readonly value: string | null;
   readonly onSelect: (name: string) => void;
   readonly onCancel?: () => void;
@@ -26,17 +26,27 @@ interface UserPickerProps {
   readonly triggerClassName?: string;
 }
 
-export function UserPicker({
+interface NamePickerProps extends UserPickerProps {
+  readonly names: readonly string[];
+}
+
+export function UserPicker(props: UserPickerProps): JSX.Element {
+  const { data: users = [] } = useUsers(true);
+  const userNames = users.map((u) => getFullName(u.first_name, u.last_name, u.email));
+  return <NamePicker {...props} names={userNames} />;
+}
+
+/** Searchable single-name picker; the caller decides where the names come from. */
+export function NamePicker({
   value,
   onSelect,
   onCancel,
   defaultOpen = false,
   align = 'start',
   triggerClassName = 'w-full justify-between font-normal',
-}: UserPickerProps): JSX.Element {
+  names,
+}: NamePickerProps): JSX.Element {
   const [open, setOpen] = useState(defaultOpen);
-  const { data: users = [] } = useUsers(true);
-  const userNames = users.map((u) => getFullName(u.first_name, u.last_name, u.email));
 
   return (
     <Popover
@@ -58,7 +68,7 @@ export function UserPicker({
           <CommandList>
             <CommandEmpty>No user found.</CommandEmpty>
             <CommandGroup>
-              {userNames.map((name) => (
+              {names.map((name) => (
                 <CommandItem
                   key={name}
                   value={name}
