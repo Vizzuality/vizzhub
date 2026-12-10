@@ -46,7 +46,7 @@ export function DeviceTable({
   onTransfer,
 }: DeviceTableProps): JSX.Element {
   return (
-    <div className="flex-1 min-h-0 border rounded-lg overflow-auto overscroll-contain bg-card">
+    <div className="flex-1 min-h-64 border rounded-lg overflow-auto overscroll-x-contain bg-card">
       <table className="w-full text-sm border-separate border-spacing-0">
         <thead className="sticky top-0 z-[5]">
           <tr>

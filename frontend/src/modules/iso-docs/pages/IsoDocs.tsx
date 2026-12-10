@@ -903,7 +903,7 @@ export default function IsoDocs(): JSX.Element {
           </div>
         )}
         {isWidget && selectedNode?.widget_key && (
-          <div className="space-y-6">
+          <div className="flex flex-col flex-1 min-h-0 gap-6">
             {metadata && (
               <MetadataPanel
                 metadata={metadata}
