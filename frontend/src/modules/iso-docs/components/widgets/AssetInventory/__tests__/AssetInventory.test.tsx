@@ -17,6 +17,8 @@ const DEVICES: DeviceResponse[] = [
     return_date: null,
     delivery_doc: null,
     return_doc: null,
+    delivery_file: null,
+    return_file: null,
     asset_owner: 'Owner A',
   },
   {
@@ -31,6 +33,8 @@ const DEVICES: DeviceResponse[] = [
     return_date: null,
     delivery_doc: null,
     return_doc: null,
+    delivery_file: null,
+    return_file: null,
     asset_owner: 'Owner A',
   },
   {
@@ -45,6 +49,8 @@ const DEVICES: DeviceResponse[] = [
     return_date: '2024-05-01',
     delivery_doc: null,
     return_doc: null,
+    delivery_file: null,
+    return_file: null,
     asset_owner: 'Owner B',
   },
 ];
@@ -55,6 +61,7 @@ vi.mock('../../../../hooks/useAssetInventory', () => ({
   useCreateDevice: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useTransferDevice: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateDevice: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUploadMovementDocument: () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../PersonPicker', () => ({

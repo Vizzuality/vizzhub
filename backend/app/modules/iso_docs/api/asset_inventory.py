@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, UploadFile, status
 
 from app.core.api.deps import CurrentUser, DBSession
 from app.modules.iso_docs.api.deps import IsoDocsEditor
@@ -16,6 +16,10 @@ from app.modules.iso_docs.schemas.asset_inventory import (
     TransferRequest,
 )
 from app.modules.iso_docs.services import asset_inventory_service as service
+from app.modules.iso_docs.services.registry_attachment_service import (
+    ALLOWED_CONTENT_TYPES,
+    MAX_FILE_SIZE,
+)
 
 router = APIRouter()
 
@@ -89,3 +93,29 @@ async def update_device(
     row_id: UUID, data: DeviceUpdate, db: DBSession, user: IsoDocsEditor
 ) -> DeviceResponse:
     return await service.update_device(db, row_id, data, UUID(user.user_id))
+
+
+@router.post(
+    "/movements/{movement_id}/document",
+    responses={
+        400: {"description": "File type not allowed or file exceeds size limit"},
+        403: {"description": "ISO docs editor permission required"},
+        404: {"description": "Movement not found"},
+    },
+)
+async def upload_movement_document(
+    movement_id: UUID, file: UploadFile, db: DBSession, user: IsoDocsEditor
+) -> MovementResponse:
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(status_code=400, detail="File type not allowed")
+    file_bytes = await file.read()
+    if len(file_bytes) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=400, detail="File exceeds 200MB limit")
+    return await service.attach_movement_document(
+        db,
+        movement_id,
+        file_bytes=file_bytes,
+        filename=file.filename or "file",
+        content_type=file.content_type,
+        user_id=UUID(user.user_id),
+    )

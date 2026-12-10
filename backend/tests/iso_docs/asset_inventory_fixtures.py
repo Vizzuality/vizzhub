@@ -25,9 +25,9 @@ EQUIPMENTS_SCHEMA: list[dict[str, Any]] = [
     {"key": "model", "label": "Model", "type": "string"},
     {"key": "serial_number", "label": "Serial number", "type": "string", "required": True},
     {"key": "user", "label": "User", "type": "user", "required": False},
-    {"key": "delivery_doc", "label": "Delivery document", "type": "string"},
+    {"key": "delivery_doc", "label": "Delivery document", "type": "attachment"},
     {"key": "asset_owner", "label": "Asset owner", "type": "string"},
-    {"key": "return_doc", "label": "Return document", "type": "string"},
+    {"key": "return_doc", "label": "Return document", "type": "attachment"},
     {
         "key": "status",
         "label": "Status",
@@ -49,7 +49,7 @@ MOVEMENTS_SCHEMA: list[dict[str, Any]] = [
         "required": True,
         "options": MOVEMENT_STATUSES,
     },
-    {"key": "document", "label": "Document", "type": "string"},
+    {"key": "document", "label": "Document", "type": "attachment"},
 ]
 
 

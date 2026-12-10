@@ -22,12 +22,18 @@ export interface TransferVariables {
   body: TransferRequest;
 }
 
+export interface UploadDocumentVariables {
+  movementId: string;
+  file: File;
+}
+
 export interface UpdateDeviceVariables {
   rowId: string;
   body: DeviceUpdate;
 }
 
 function invalidateInventory(queryClient: QueryClient): void {
+  // Device history keys sit under assetDevices, so this refreshes every open history too.
   queryClient.invalidateQueries({ queryKey: queryKeys.isoDocs.assetDevices });
   // Both managed registries change on every write, whichever node is showing them.
   queryClient.invalidateQueries({ queryKey: queryKeys.isoDocs.registryRowsAll });
@@ -86,6 +92,19 @@ export function useUpdateDevice(): UseMutationResult<
   return useMutation({
     mutationFn: ({ rowId, body }: UpdateDeviceVariables) =>
       assetInventoryApi.updateDevice(rowId, body),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUploadMovementDocument(): UseMutationResult<
+  MovementResponse,
+  Error,
+  UploadDocumentVariables
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ movementId, file }: UploadDocumentVariables) =>
+      assetInventoryApi.uploadMovementDocument(movementId, file),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }

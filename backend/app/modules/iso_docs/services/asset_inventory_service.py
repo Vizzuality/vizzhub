@@ -9,7 +9,7 @@ from uuid import UUID
 import structlog
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -18,12 +18,14 @@ from app.core.models.user import UserDB
 from app.core.sql_helpers import user_display_name_expr
 from app.modules.iso_docs.api.deps import check_user_access, is_iso_docs_editor
 from app.modules.iso_docs.models.node import IsoDocNodeDB
+from app.modules.iso_docs.models.registry_attachment import RegistryAttachmentDB
 from app.modules.iso_docs.models.registry_row import RegistryRowDB
 from app.modules.iso_docs.models.registry_type import RegistryTypeDB
 from app.modules.iso_docs.schemas.asset_inventory import (
     DeviceCreate,
     DeviceResponse,
     DeviceUpdate,
+    DocumentFile,
     MovementResponse,
     TransferRequest,
 )
@@ -31,6 +33,11 @@ from app.modules.iso_docs.services.managed_registries import (
     ASSET_INVENTORY_WIDGET_KEY,
     EQUIPMENTS_TYPE_SLUG,
     MOVEMENTS_TYPE_SLUG,
+)
+from app.modules.iso_docs.services.registry_attachment_service import (
+    delete_attachment,
+    get_attachment_url,
+    upload_attachment,
 )
 from app.modules.iso_docs.services.registry_service import get_next_row_index
 
@@ -95,11 +102,27 @@ async def check_read_access(db: AsyncSession, user: TokenData) -> None:
     await check_user_access(db, widget.id, user)
 
 
+def _document_file(row: RegistryRowDB, field_key: str) -> DocumentFile | None:
+    files = [a for a in row.attachments if a.field_key == field_key]
+    if not files:
+        return None
+    latest = max(files, key=lambda a: a.created_at)
+    return DocumentFile(
+        id=latest.id, filename=latest.filename, url=get_attachment_url(latest.s3_key)
+    )
+
+
 def _device_from_row(row: RegistryRowDB) -> DeviceResponse | None:
     data: dict[str, Any] = row.data
     payload = {key: data.get(key) for key in _DEVICE_FIELDS}
     try:
-        return DeviceResponse(row_id=row.id, holder=data.get("user"), **payload)
+        return DeviceResponse(
+            row_id=row.id,
+            holder=data.get("user"),
+            delivery_file=_document_file(row, "delivery_doc"),
+            return_file=_document_file(row, "return_doc"),
+            **payload,
+        )
     except ValidationError:
         logger.warning("asset_inventory_device_row_invalid", row_id=str(row.id))
         return None
@@ -108,7 +131,11 @@ def _device_from_row(row: RegistryRowDB) -> DeviceResponse | None:
 def _movement_from_row(row: RegistryRowDB) -> MovementResponse | None:
     data: dict[str, Any] = row.data
     try:
-        return MovementResponse(row_id=row.id, **{key: data.get(key) for key in _MOVEMENT_FIELDS})
+        return MovementResponse(
+            row_id=row.id,
+            file=_document_file(row, "document"),
+            **{key: data.get(key) for key in _MOVEMENT_FIELDS},
+        )
     except ValidationError:
         logger.warning("asset_inventory_movement_row_invalid", row_id=str(row.id))
         return None
@@ -203,7 +230,6 @@ async def create_device(db: AsyncSession, data: DeviceCreate, user_id: UUID) -> 
         device_data.update(
             user=data.holder,
             entry_date=data.date.isoformat(),
-            delivery_doc=data.document,
         )
     movement_data: dict[str, Any] = {
         "date": data.date.isoformat(),
@@ -211,7 +237,6 @@ async def create_device(db: AsyncSession, data: DeviceCreate, user_id: UUID) -> 
         "to_user": data.holder,
         "serial": serial,
         "status": "Assigned" if data.holder else "Stored",
-        "document": data.document,
     }
     device_row = RegistryRowDB(
         node_id=equipments.id,
@@ -230,13 +255,32 @@ async def create_device(db: AsyncSession, data: DeviceCreate, user_id: UUID) -> 
     db.add_all([device_row, movement_row])
     await db.flush()
     logger.info("asset_device_created", row_id=str(device_row.id), user_id=str(user_id))
+    await db.refresh(device_row, ["attachments"])
     device = _device_from_row(device_row)
     if device is None:
         raise HTTPException(status_code=500, detail="Created device failed validation")
+    device.movement_id = movement_row.id
     return device
 
 
 _GONE_STATUSES = {"Retired", "Sold", "Returned"}
+# The device field that mirrors a movement's document; Stored movements have none.
+_DEVICE_DOC_FIELD = {
+    "Assigned": "delivery_doc",
+    "Transferred": "delivery_doc",
+    "Retired": "return_doc",
+    "Sold": "return_doc",
+    "Returned": "return_doc",
+}
+
+
+def _drop_files(row: RegistryRowDB, field_key: str) -> list[str]:
+    """Unlink a field's files from the row (delete-orphan removes them); return their keys."""
+    dropped = [a for a in row.attachments if a.field_key == field_key]
+    row.attachments = [a for a in row.attachments if a.field_key != field_key]
+    return [a.s3_key for a in dropped]
+
+
 _END_STATUS = {"retired": "Retired", "sold": "Sold", "returned": "Returned"}
 
 
@@ -283,8 +327,9 @@ async def transfer_device(
             user=data.to_user,
             status="Active",
             entry_date=data.date.isoformat(),
-            delivery_doc=data.document,
+            delivery_doc=None,
         )
+        _drop_files(device_row, "delivery_doc")
     elif data.destination == "storage":
         movement_status = "Stored"
         current.pop("user", None)
@@ -295,8 +340,9 @@ async def transfer_device(
         current.update(
             status=movement_status,
             return_date=data.date.isoformat(),
-            return_doc=data.document,
+            return_doc=None,
         )
+        _drop_files(device_row, "return_doc")
 
     movement_data: dict[str, Any] = {
         "date": data.date.isoformat(),
@@ -304,19 +350,17 @@ async def transfer_device(
         "to_user": data.to_user,
         "serial": serial,
         "status": movement_status,
-        "document": data.document,
     }
     device_row.data = {k: v for k, v in current.items() if v is not None}
     device_row.updated_by_id = user_id
-    db.add(
-        RegistryRowDB(
-            node_id=movements.id,
-            row_index=await get_next_row_index(db, movements.id),
-            data={k: v for k, v in movement_data.items() if v is not None},
-            created_by_id=user_id,
-            updated_by_id=user_id,
-        )
+    movement_row = RegistryRowDB(
+        node_id=movements.id,
+        row_index=await get_next_row_index(db, movements.id),
+        data={k: v for k, v in movement_data.items() if v is not None},
+        created_by_id=user_id,
+        updated_by_id=user_id,
     )
+    db.add(movement_row)
     await db.flush()
     logger.info(
         "asset_device_transferred",
@@ -327,6 +371,7 @@ async def transfer_device(
     device = _device_from_row(device_row)
     if device is None:
         raise HTTPException(status_code=500, detail="Transferred device failed validation")
+    device.movement_id = movement_row.id
     return device
 
 
@@ -372,3 +417,89 @@ async def update_device(
     if device is None:
         raise HTTPException(status_code=500, detail="Updated device failed validation")
     return device
+
+
+async def attach_movement_document(
+    db: AsyncSession,
+    movement_id: UUID,
+    *,
+    file_bytes: bytes,
+    filename: str,
+    content_type: str,
+    user_id: UUID,
+) -> MovementResponse:
+    """Upload a movement's document, replacing any earlier one.
+
+    When the movement is the device's latest, the same file also becomes the device's
+    delivery or return document, as the typed link did before.
+    """
+    equipments, movements = await resolve_registries(db)
+    movement_row = await db.scalar(
+        select(RegistryRowDB).where(
+            RegistryRowDB.id == movement_id, RegistryRowDB.node_id == movements.id
+        )
+    )
+    if movement_row is None:
+        raise HTTPException(status_code=404, detail="Movement not found")
+    serial = normalize_serial(str(movement_row.data.get("serial") or ""))
+    history = await _serial_movements(db, movements.id, serial)
+    device_row = next(
+        (
+            row
+            for row in await _rows(db, equipments.id)
+            if normalize_serial(str(row.data.get("serial_number") or "")) == serial
+        ),
+        None,
+    )
+    device_field = _DEVICE_DOC_FIELD.get(str(movement_row.data.get("status")))
+    mirror = (
+        device_row is not None
+        and device_field is not None
+        and bool(history)
+        and history[-1].row_id == movement_id
+    )
+
+    s3_key = upload_attachment(file_bytes, filename, content_type)
+    replaced = _drop_files(movement_row, "document")
+    movement_row.data = {k: v for k, v in movement_row.data.items() if k != "document"}
+    movement_row.updated_by_id = user_id
+    targets = [(movement_row, "document")]
+    if mirror and device_row is not None and device_field is not None:
+        replaced += _drop_files(device_row, device_field)
+        device_row.data = {k: v for k, v in device_row.data.items() if k != device_field}
+        device_row.updated_by_id = user_id
+        targets.append((device_row, device_field))
+    for row, field_key in targets:
+        row.attachments.append(
+            RegistryAttachmentDB(
+                row_id=row.id,
+                node_id=row.node_id,
+                field_key=field_key,
+                filename=filename,
+                s3_key=s3_key,
+                content_type=content_type,
+                size_bytes=len(file_bytes),
+                uploaded_by_id=user_id,
+            )
+        )
+    await db.flush()
+    for key in set(replaced):
+        # The movement and the device share one object: delete it only when nothing uses it.
+        in_use = await db.scalar(
+            select(func.count())
+            .select_from(RegistryAttachmentDB)
+            .where(RegistryAttachmentDB.s3_key == key)
+        )
+        if not in_use:
+            delete_attachment(key)
+    await db.refresh(movement_row, ["attachments"])
+    logger.info(
+        "asset_movement_document_uploaded",
+        movement_id=str(movement_id),
+        user_id=str(user_id),
+        mirrored_to_device=mirror,
+    )
+    movement = _movement_from_row(movement_row)
+    if movement is None:
+        raise HTTPException(status_code=500, detail="Movement failed validation")
+    return movement

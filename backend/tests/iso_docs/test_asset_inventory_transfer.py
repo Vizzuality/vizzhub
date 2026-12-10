@@ -22,7 +22,7 @@ async def seeded(db_session: AsyncSession) -> dict:
 
 
 def _body(**overrides) -> dict:
-    body = {"destination": "person", "to_user": "Bea Test", "date": "2026-02-01", "document": "D-1"}
+    body = {"destination": "person", "to_user": "Bea Test", "date": "2026-02-01"}
     body.update(overrides)
     return body
 
@@ -51,7 +51,8 @@ async def test_transfer_person_to_person(client: AsyncClient, seeded: dict):
     assert device["holder"] == "Bea Test"
     assert device["status"] == "Active"
     assert device["entry_date"] == "2026-02-01"
-    assert device["delivery_doc"] == "D-1"
+    assert device["delivery_doc"] is None
+    assert device["movement_id"]
     last = (await _history(client, seeded, "AAA111"))[-1]
     assert last["status"] == "Transferred"
     assert last["from_user"] == "Ana Test"
@@ -89,7 +90,7 @@ async def test_transfer_retire_sets_return_fields(client: AsyncClient, seeded: d
     assert device["status"] == "Retired"
     assert device["holder"] is None
     assert device["return_date"] == "2026-02-01"
-    assert device["return_doc"] == "D-1"
+    assert device["return_doc"] is None
     last = (await _history(client, seeded, "AAA111"))[-1]
     assert last["status"] == "Retired"
     assert last["from_user"] == "Ana Test"
@@ -180,25 +181,3 @@ async def test_transfer_forbidden_for_non_editor(db_session: AsyncSession, seede
         else:
             app.dependency_overrides[get_current_user] = previous
     assert resp.status_code == 403
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("document", ["javascript:alert(1)", "data:text/html,x", "vbscript:x"])
-async def test_transfer_unsafe_document_scheme_400(
-    client: AsyncClient, db_session: AsyncSession, seeded: dict, document: str
-):
-    movements = await _count(db_session, seeded["movements_node"].id)
-    resp = await _transfer(client, seeded, "AAA111", document=document)
-    assert resp.status_code == 400, resp.text
-    assert await _count(db_session, seeded["movements_node"].id) == movements
-    device = next(
-        d for d in (await client.get(f"{BASE}/devices")).json() if d["serial_number"] == "AAA111"
-    )
-    assert device["holder"] == "Ana Test"
-
-
-@pytest.mark.asyncio
-async def test_transfer_https_document_allowed(client: AsyncClient, seeded: dict):
-    resp = await _transfer(client, seeded, "AAA111", document="https://docs.example.com/t")
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["delivery_doc"] == "https://docs.example.com/t"

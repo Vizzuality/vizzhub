@@ -17,7 +17,9 @@ import type {
   TransferDestination,
   TransferRequest,
 } from '../../../types/assetInventory';
-import { emptyToNull, errorDetail, todayIso } from './utils';
+import { DocumentFileInput } from './DocumentUpload';
+import { useAttachDocument } from './useAttachDocument';
+import { errorDetail, todayIso } from './utils';
 
 interface DestinationOption {
   readonly value: TransferDestination;
@@ -43,16 +45,20 @@ export function TransferDialog({ device, open, onOpenChange }: TransferDialogPro
   const [destination, setDestination] = useState<TransferDestination>('person');
   const [toUser, setToUser] = useState<string | null>(null);
   const [date, setDate] = useState(todayIso);
-  const [document, setDocument] = useState('');
+  const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The transfer is saved but its document did not upload: only closing is left.
+  const [savedWithoutDocument, setSavedWithoutDocument] = useState(false);
+  const attachDocument = useAttachDocument();
 
   useEffect(() => {
     if (!open) return;
     setDestination('person');
     setToUser(null);
     setDate(todayIso());
-    setDocument('');
+    setFile(null);
     setError(null);
+    setSavedWithoutDocument(false);
   }, [open, device?.row_id]);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -66,15 +72,26 @@ export function TransferDialog({ device, open, onOpenChange }: TransferDialogPro
       setError('Pick the date of the transfer.');
       return;
     }
-    const body: TransferRequest = { destination, date, document: emptyToNull(document) };
+    const body: TransferRequest = { destination, date };
     if (destination === 'person') body.to_user = toUser;
     setError(null);
+    let movementId: string | null | undefined;
     try {
-      await transfer.mutateAsync({ rowId: device.row_id, body });
-      onOpenChange(false);
+      movementId = (await transfer.mutateAsync({ rowId: device.row_id, body })).movement_id;
     } catch (err) {
       setError(errorDetail(err, 'Transfer failed'));
+      return;
     }
+    const uploadError = await attachDocument.attach(movementId, file);
+    if (uploadError) {
+      setSavedWithoutDocument(true);
+      setError(
+        `Transfer saved, but the document did not upload (${uploadError}). ` +
+          'Upload it from the device history.',
+      );
+      return;
+    }
+    onOpenChange(false);
   };
 
   return (
@@ -128,25 +145,27 @@ export function TransferDialog({ device, open, onOpenChange }: TransferDialogPro
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="transfer-document">Document URL</Label>
-            <Input
-              id="transfer-document"
-              type="url"
-              placeholder="https://"
-              value={document}
-              onChange={(e) => setDocument(e.target.value)}
-            />
+            <Label htmlFor="transfer-document">Document</Label>
+            <DocumentFileInput id="transfer-document" onChange={setFile} />
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={transfer.isPending}>
-              Transfer
-            </Button>
+            {savedWithoutDocument ? (
+              <Button type="button" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={transfer.isPending || attachDocument.isPending}>
+                  Transfer
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

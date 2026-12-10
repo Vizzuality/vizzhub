@@ -5,9 +5,11 @@ import { AxiosError, type AxiosResponse } from 'axios';
 import type { DeviceResponse } from '../../../../types/assetInventory';
 
 const mutateAsync = vi.fn();
+const uploadAsync = vi.fn();
 
 vi.mock('../../../../hooks/useAssetInventory', () => ({
   useTransferDevice: () => ({ mutateAsync, isPending: false }),
+  useUploadMovementDocument: () => ({ mutateAsync: uploadAsync, isPending: false }),
 }));
 
 vi.mock('../PersonPicker', () => ({
@@ -34,8 +36,12 @@ const DEVICE: DeviceResponse = {
   return_date: null,
   delivery_doc: null,
   return_doc: null,
+  delivery_file: null,
+  return_file: null,
   asset_owner: 'Owner A',
 };
+
+const PDF = new File(['%PDF'], 'handover.pdf', { type: 'application/pdf' });
 
 function conflict(detail: string): AxiosError {
   return new AxiosError('Conflict', 'ERR_BAD_REQUEST', undefined, undefined, {
@@ -52,6 +58,7 @@ function renderDialog(onOpenChange = vi.fn()): { onOpenChange: ReturnType<typeof
 describe('TransferDialog', () => {
   beforeEach(() => {
     mutateAsync.mockReset();
+    uploadAsync.mockReset();
   });
 
   it('TransferDialog requires a person when destination is Person', async () => {
@@ -65,14 +72,14 @@ describe('TransferDialog', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('TransferDialog submits {destination, to_user, date, document} and shows server detail on 409', async () => {
+  it('TransferDialog submits {destination, to_user, date} and shows server detail on 409', async () => {
     const user = userEvent.setup();
     mutateAsync.mockRejectedValueOnce(conflict('Date is earlier than the latest movement'));
     const { onOpenChange } = renderDialog();
 
     fireEvent.change(screen.getByLabelText('Select person'), { target: { value: 'Jane Doe' } });
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-01-15' } });
-    await user.type(screen.getByLabelText(/document/i), 'https://docs.example.com/x');
+    await user.upload(screen.getByLabelText('Document'), PDF);
     await user.click(screen.getByRole('button', { name: /^transfer$/i }));
 
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
@@ -82,13 +89,46 @@ describe('TransferDialog', () => {
         destination: 'person',
         to_user: 'Jane Doe',
         date: '2026-01-15',
-        document: 'https://docs.example.com/x',
       },
     });
     expect(
       await screen.findByText('Date is earlier than the latest movement'),
     ).toBeInTheDocument();
+    expect(uploadAsync).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('uploads the chosen file to the new movement, then closes', async () => {
+    const user = userEvent.setup();
+    mutateAsync.mockResolvedValueOnce({ ...DEVICE, holder: 'Jane Doe', movement_id: 'm-9' });
+    uploadAsync.mockResolvedValueOnce({});
+    const { onOpenChange } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText('Select person'), { target: { value: 'Jane Doe' } });
+    await user.upload(screen.getByLabelText('Document'), PDF);
+    await user.click(screen.getByRole('button', { name: /^transfer$/i }));
+
+    await waitFor(() => expect(uploadAsync).toHaveBeenCalledWith({ movementId: 'm-9', file: PDF }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('keeps the dialog open with only Close when the transfer saved but the upload failed', async () => {
+    const user = userEvent.setup();
+    mutateAsync.mockResolvedValueOnce({ ...DEVICE, holder: 'Jane Doe', movement_id: 'm-9' });
+    uploadAsync.mockRejectedValueOnce(new Error('boom'));
+    const { onOpenChange } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText('Select person'), { target: { value: 'Jane Doe' } });
+    await user.upload(screen.getByLabelText('Document'), PDF);
+    await user.click(screen.getByRole('button', { name: /^transfer$/i }));
+
+    expect(await screen.findByText(/transfer saved, but the document did not upload/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^transfer$/i })).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    const footerClose = screen.getAllByRole('button', { name: 'Close' }).find((b) => b.getAttribute('type') === 'button' && b.textContent === 'Close');
+    expect(footerClose).toBeDefined();
+    await user.click(footerClose as HTMLElement);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('omits to_user for non-person destinations and closes on success', async () => {
@@ -104,8 +144,9 @@ describe('TransferDialog', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     expect(mutateAsync).toHaveBeenCalledWith({
       rowId: 'd-1',
-      body: { destination: 'storage', date: '2026-02-01', document: null },
+      body: { destination: 'storage', date: '2026-02-01' },
     });
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(uploadAsync).not.toHaveBeenCalled();
   });
 });

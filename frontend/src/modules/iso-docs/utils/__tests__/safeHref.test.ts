@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { safeHref } from '../utils';
+import { safeHref } from '../safeHref';
 
 describe('safeHref', () => {
   it.each([

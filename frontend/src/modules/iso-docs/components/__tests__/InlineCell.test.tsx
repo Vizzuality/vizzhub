@@ -53,4 +53,35 @@ describe('InlineCell attachment column', () => {
     await userEvent.click(screen.getAllByTitle('Remove attachment')[1]);
     expect(onDelete).toHaveBeenCalledWith('a2');
   });
+
+  it('keeps showing a link typed before the column became an upload', () => {
+    render(
+      <InlineCell
+        value="https://drive.example.com/file"
+        col={EVIDENCE}
+        isEditor={false}
+        onSave={vi.fn()}
+        attachments={[]}
+      />,
+    );
+
+    expect(screen.getByRole('link', { name: /link/i })).toHaveAttribute(
+      'href',
+      'https://drive.example.com/file',
+    );
+  });
+
+  it('never turns a non-http legacy value into a link', () => {
+    render(
+      <InlineCell
+        value="javascript:alert(1)"
+        col={EVIDENCE}
+        isEditor={false}
+        onSave={vi.fn()}
+        attachments={[]}
+      />,
+    );
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
 });

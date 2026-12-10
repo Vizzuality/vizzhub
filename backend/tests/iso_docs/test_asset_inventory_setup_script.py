@@ -40,8 +40,16 @@ def _load_script() -> Any:
     return module
 
 
+# Document columns were typed links before they became uploads.
+_DOC_KEYS = {"delivery_doc", "return_doc", "document"}
+
+
+def _as_typed_link(col: dict[str, Any]) -> dict[str, Any]:
+    return {**col, "type": "string"} if col["key"] in _DOC_KEYS else col
+
+
 OLD_EQUIPMENTS_SCHEMA = [
-    {k: v for k, v in col.items() if k != "options"}
+    _as_typed_link({k: v for k, v in col.items() if k != "options"})
     | ({"required": True} if col["key"] == "user" else {})
     for col in EQUIPMENTS_SCHEMA
     if col["key"] != "status"
@@ -51,7 +59,7 @@ OLD_MOVEMENTS_SCHEMA = [
     if col["key"] == "from_user"
     else {**col, "options": [o for o in col["options"] if o != "Assigned"]}
     if col["key"] == "status"
-    else col
+    else _as_typed_link(col)
     for col in MOVEMENTS_SCHEMA
 ]
 

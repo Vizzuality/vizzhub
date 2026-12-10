@@ -13,6 +13,8 @@ import {
 import { Switch } from '@/shared/components/ui/switch';
 import { UserPicker } from './UserPicker';
 import type { ColumnDef, RegistryAttachment } from '../types/registry';
+import { ATTACHMENT_ACCEPT } from '../utils/attachments';
+import { safeHref } from '../utils/safeHref';
 
 const URL_REGEX = /^https?:\/\//;
 
@@ -199,9 +201,11 @@ function AttachmentLink({
 }
 
 function AttachmentCell({
-  col, attachments, isEditor, onUploadAttachment, onDeleteAttachment,
+  col, value, attachments, isEditor, onUploadAttachment, onDeleteAttachment,
 }: {
   readonly col: ColumnDef;
+  // A column that held typed links before it became an upload keeps those links in the row data.
+  readonly value: unknown;
   readonly attachments: readonly RegistryAttachment[];
   readonly isEditor: boolean;
   readonly onUploadAttachment?: (fieldKey: string, file: File) => void;
@@ -209,13 +213,26 @@ function AttachmentCell({
 }): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canUpload = isEditor && Boolean(onUploadAttachment);
+  const legacyHref = typeof value === 'string' ? safeHref(value) : null;
 
-  if (attachments.length === 0 && !canUpload) {
+  if (attachments.length === 0 && !legacyHref && !canUpload) {
     return <div className="flex items-center min-h-[1.5rem]"><span className="text-muted-foreground">-</span></div>;
   }
 
   return (
     <div className="flex flex-col gap-1 min-h-[1.5rem] justify-center">
+      {legacyHref && (
+        <a
+          href={legacyHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-primary hover:underline"
+          onClick={(e) => e.stopPropagation()}
+        >
+          Link
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      )}
       {attachments.map((attachment) => (
         <AttachmentLink
           key={attachment.id}
@@ -229,7 +246,7 @@ function AttachmentCell({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,.csv"
+            accept={ATTACHMENT_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -442,7 +459,7 @@ export function InlineCell({
   } = useInlineEditing(value, col.key, onSave, isEditor);
 
   if (col.type === 'attachment') {
-    return <AttachmentCell col={col} attachments={attachments} isEditor={isEditor}
+    return <AttachmentCell col={col} value={value} attachments={attachments} isEditor={isEditor}
       onUploadAttachment={onUploadAttachment} onDeleteAttachment={onDeleteAttachment} />;
   }
 

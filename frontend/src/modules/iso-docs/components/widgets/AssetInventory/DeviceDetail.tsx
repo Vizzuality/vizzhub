@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -15,7 +14,8 @@ import type {
 } from '../../../types/assetInventory';
 import type { ColumnDef } from '../../../types/registry';
 import { HolderLabel, StatusLabel } from './DeviceTable';
-import { errorDetail, safeHref } from './utils';
+import { MovementDocument } from './DocumentUpload';
+import { errorDetail } from './utils';
 
 type EditableKey = keyof DeviceUpdate;
 
@@ -26,27 +26,6 @@ const EDITABLE_FIELDS: readonly (ColumnDef & { key: EditableKey })[] = [
   { key: 'serial_number', label: 'Serial number', type: 'string', required: true },
   { key: 'asset_owner', label: 'Asset owner', type: 'string', required: true },
 ];
-
-interface DocumentLinkProps {
-  readonly value: string | null;
-}
-
-function DocumentLink({ value }: DocumentLinkProps): JSX.Element | null {
-  if (!value) return null;
-  const href = safeHref(value);
-  if (!href) return <span className="text-muted-foreground break-all">{value}</span>;
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-primary hover:underline"
-    >
-      Document
-      <ExternalLink className="h-3 w-3" />
-    </a>
-  );
-}
 
 function movementTarget(movement: MovementResponse): string {
   if (movement.to_user) return movement.to_user;
@@ -62,9 +41,10 @@ function movementSource(movement: MovementResponse, index: number): string {
 
 interface HistoryListProps {
   readonly rowId: string;
+  readonly isEditor: boolean;
 }
 
-function HistoryList({ rowId }: HistoryListProps): JSX.Element {
+function HistoryList({ rowId, isEditor }: HistoryListProps): JSX.Element {
   const { data: movements = [], isLoading } = useDeviceHistory(rowId);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading history...</p>;
@@ -84,7 +64,7 @@ function HistoryList({ rowId }: HistoryListProps): JSX.Element {
             {movementTarget(movement)}
             <span className="text-muted-foreground"> · {movement.status}</span>
           </span>
-          <DocumentLink value={movement.document} />
+          <MovementDocument movement={movement} isEditor={isEditor} />
         </li>
       ))}
     </ol>
@@ -165,7 +145,7 @@ export function DeviceDetail({ device, isEditor, onOpenChange }: DeviceDetailPro
 
             <section className="space-y-2">
               <h4 className="text-sm font-medium">History</h4>
-              <HistoryList rowId={device.row_id} />
+              <HistoryList rowId={device.row_id} isEditor={isEditor} />
             </section>
           </>
         )}

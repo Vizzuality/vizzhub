@@ -65,6 +65,8 @@ def _set_column(schema: list[dict[str, Any]], key: str, **changes: Any) -> bool:
 
 def _update_equipments_schema(schema: list[dict[str, Any]]) -> bool:
     changed = _set_column(schema, "user", required=False)
+    for key in ("delivery_doc", "return_doc"):
+        changed = _set_column(schema, key, type="attachment") or changed
     if not any(col.get("key") == "status" for col in schema):
         schema.append(dict(STATUS_COLUMN))
         changed = True
@@ -73,6 +75,7 @@ def _update_equipments_schema(schema: list[dict[str, Any]]) -> bool:
 
 def _update_movements_schema(schema: list[dict[str, Any]]) -> bool:
     changed = _set_column(schema, "from_user", required=False)
+    changed = _set_column(schema, "document", type="attachment") or changed
     for col in schema:
         if col.get("key") == "status" and "Assigned" not in col.get("options", []):
             col["options"] = ["Assigned", *col.get("options", [])]

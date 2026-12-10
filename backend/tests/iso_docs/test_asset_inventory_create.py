@@ -30,7 +30,6 @@ def _payload(**overrides) -> dict:
         "asset_owner": "Owner Co",
         "holder": "Bea Test",
         "date": "2026-02-01",
-        "document": "DOC-1",
     }
     body.update(overrides)
     return body
@@ -53,7 +52,8 @@ async def test_create_device_with_holder_writes_device_and_assigned_movement(
     assert device["status"] == "Active"
     assert device["holder"] == "Bea Test"
     assert device["entry_date"] == "2026-02-01"
-    assert device["delivery_doc"] == "DOC-1"
+    assert device["delivery_doc"] is None
+    assert device["movement_id"]
     assert device["asset_owner"] == "Owner Co"
 
     history = await client.get(f"{BASE}/devices/{device['row_id']}/history")
@@ -63,15 +63,14 @@ async def test_create_device_with_holder_writes_device_and_assigned_movement(
     assert movements[0]["status"] == "Assigned"
     assert movements[0]["from_user"] is None
     assert movements[0]["to_user"] == "Bea Test"
-    assert movements[0]["document"] == "DOC-1"
+    assert movements[0]["row_id"] == device["movement_id"]
+    assert movements[0]["file"] is None
     assert movements[0]["date"] == "2026-02-01"
 
 
 @pytest.mark.asyncio
 async def test_create_device_to_storage_writes_stored_movement(client: AsyncClient, seeded: dict):
-    resp = await client.post(
-        f"{BASE}/devices", json=_payload(holder=None, document=None, serial_number="EEE555")
-    )
+    resp = await client.post(f"{BASE}/devices", json=_payload(holder=None, serial_number="EEE555"))
     assert resp.status_code == 201, resp.text
     device = resp.json()
     assert device["status"] == "Stored"
@@ -130,30 +129,6 @@ async def test_create_device_forbidden_for_non_editor(db_session: AsyncSession, 
         else:
             app.dependency_overrides[get_current_user] = previous
     assert resp.status_code == 403
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "document", ["javascript:alert(1)", "  JavaScript:alert(1)", "data:text/html,x"]
-)
-async def test_create_device_unsafe_document_scheme_400(
-    client: AsyncClient, db_session: AsyncSession, seeded: dict, document: str
-):
-    equipments = await _count(db_session, seeded["equipments_node"].id)
-    movements = await _count(db_session, seeded["movements_node"].id)
-    resp = await client.post(f"{BASE}/devices", json=_payload(document=document))
-    assert resp.status_code == 400, resp.text
-    assert await _count(db_session, seeded["equipments_node"].id) == equipments
-    assert await _count(db_session, seeded["movements_node"].id) == movements
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("document", ["https://docs.example.com/d", "DOC-2", "", None])
-async def test_create_device_allowed_document_values(
-    client: AsyncClient, seeded: dict, document: str | None
-):
-    resp = await client.post(f"{BASE}/devices", json=_payload(document=document))
-    assert resp.status_code == 201, resp.text
 
 
 @pytest.mark.asyncio

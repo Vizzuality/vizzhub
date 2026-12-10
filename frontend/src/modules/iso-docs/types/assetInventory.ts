@@ -10,6 +10,12 @@ export type MovementStatus =
   | 'Sold'
   | 'Returned';
 
+export interface DocumentFile {
+  id: string;
+  filename: string;
+  url: string;
+}
+
 export interface DeviceResponse {
   row_id: string;
   equipment_name: string;
@@ -22,7 +28,11 @@ export interface DeviceResponse {
   return_date: string | null;
   delivery_doc: string | null;
   return_doc: string | null;
+  delivery_file: DocumentFile | null;
+  return_file: DocumentFile | null;
   asset_owner: string | null;
+  /** Set only by create/transfer: the movement just written. */
+  movement_id?: string | null;
 }
 
 export interface MovementResponse {
@@ -31,7 +41,9 @@ export interface MovementResponse {
   from_user: string | null;
   to_user: string | null;
   status: MovementStatus;
+  /** Legacy typed link, kept for movements recorded before uploads. */
   document: string | null;
+  file: DocumentFile | null;
 }
 
 export interface DeviceCreate {
@@ -42,14 +54,12 @@ export interface DeviceCreate {
   asset_owner: string;
   holder?: string | null;
   date: string;
-  document?: string | null;
 }
 
 export interface TransferRequest {
   destination: TransferDestination;
   to_user?: string | null;
   date: string;
-  document?: string | null;
 }
 
 export interface DeviceUpdate {

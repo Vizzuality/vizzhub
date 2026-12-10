@@ -12,6 +12,8 @@ import {
 } from '@/shared/components/ui/dialog';
 import { PersonPicker } from './PersonPicker';
 import { useCreateDevice } from '../../../hooks/useAssetInventory';
+import { DocumentFileInput } from './DocumentUpload';
+import { useAttachDocument } from './useAttachDocument';
 import { emptyToNull, errorDetail, todayIso } from './utils';
 
 interface NewDeviceForm {
@@ -23,7 +25,7 @@ interface NewDeviceForm {
   holder: string | null;
   toStorage: boolean;
   date: string;
-  document: string;
+  file: File | null;
 }
 
 function emptyForm(): NewDeviceForm {
@@ -36,7 +38,7 @@ function emptyForm(): NewDeviceForm {
     holder: null,
     toStorage: false,
     date: todayIso(),
-    document: '',
+    file: null,
   };
 }
 
@@ -59,11 +61,15 @@ export function NewDeviceDialog({ open, onOpenChange, owners }: NewDeviceDialogP
   const createDevice = useCreateDevice();
   const [form, setForm] = useState<NewDeviceForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
+  // The device is registered but its document did not upload: only closing is left.
+  const [savedWithoutDocument, setSavedWithoutDocument] = useState(false);
+  const attachDocument = useAttachDocument();
 
   useEffect(() => {
     if (!open) return;
     setForm(emptyForm());
     setError(null);
+    setSavedWithoutDocument(false);
   }, [open]);
 
   const update = (patch: Partial<NewDeviceForm>): void => {
@@ -78,8 +84,9 @@ export function NewDeviceDialog({ open, onOpenChange, owners }: NewDeviceDialogP
       return;
     }
     setError(null);
+    let movementId: string | null | undefined;
     try {
-      await createDevice.mutateAsync({
+      const created = await createDevice.mutateAsync({
         equipment_name: form.equipmentName.trim(),
         description: emptyToNull(form.description),
         model: emptyToNull(form.model),
@@ -87,12 +94,22 @@ export function NewDeviceDialog({ open, onOpenChange, owners }: NewDeviceDialogP
         asset_owner: form.assetOwner.trim(),
         holder: form.toStorage ? null : form.holder,
         date: form.date,
-        document: emptyToNull(form.document),
       });
-      onOpenChange(false);
+      movementId = created.movement_id;
     } catch (err) {
       setError(errorDetail(err, 'Could not register the device'));
+      return;
     }
+    const uploadError = await attachDocument.attach(movementId, form.file);
+    if (uploadError) {
+      setSavedWithoutDocument(true);
+      setError(
+        `Device registered, but the document did not upload (${uploadError}). ` +
+          'Upload it from the device history.',
+      );
+      return;
+    }
+    onOpenChange(false);
   };
 
   return (
@@ -183,25 +200,32 @@ export function NewDeviceDialog({ open, onOpenChange, owners }: NewDeviceDialogP
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="device-document">Delivery document</Label>
-              <Input
-                id="device-document"
-                type="url"
-                placeholder="https://"
-                value={form.document}
-                onChange={(e) => update({ document: e.target.value })}
-              />
+              <DocumentFileInput id="device-document" onChange={(file) => update({ file })} />
             </div>
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={createDevice.isPending}>
-              {createDevice.isPending ? 'Saving...' : 'Register device'}
-            </Button>
+            {savedWithoutDocument ? (
+              <Button type="button" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={createDevice.isPending || attachDocument.isPending}
+                >
+                  {createDevice.isPending || attachDocument.isPending
+                    ? 'Saving...'
+                    : 'Register device'}
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

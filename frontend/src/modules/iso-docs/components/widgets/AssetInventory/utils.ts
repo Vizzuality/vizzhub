@@ -84,16 +84,3 @@ export function emptyToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
 }
-
-const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:']);
-
-// Document fields are free text in the registries, so only real http(s) URLs become links.
-export function safeHref(value: string | null): string | null {
-  const trimmed = value?.trim();
-  if (!trimmed) return null;
-  try {
-    return SAFE_LINK_PROTOCOLS.has(new URL(trimmed).protocol) ? trimmed : null;
-  } catch {
-    return null;
-  }
-}

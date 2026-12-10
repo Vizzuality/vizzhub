@@ -4,33 +4,21 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DeviceStatus = Literal["Active", "Stored", "Retired", "Sold", "Returned"]
 Destination = Literal["person", "storage", "retired", "sold", "returned"]
 MovementStatus = Literal["Assigned", "Transferred", "Stored", "Retired", "Sold", "Returned"]
 
 
-_SAFE_DOCUMENT_SCHEMES = frozenset({"http", "https"})
+class DocumentFile(BaseModel):
+    """An uploaded document; ``url`` is how every other ISO registry attachment is served."""
 
-
-def _check_document(value: str | None) -> str | None:
-    """Allow empty, plain references (no scheme) and http(s) links; reject other schemes.
-
-    The document is rendered as a link, so ``javascript:``/``data:`` values must never be stored.
-    """
-    if value is None:
-        return None
-    value = value.strip()
-    if not value:
-        return None
-    scheme = urlsplit(value).scheme.lower()
-    if scheme and scheme not in _SAFE_DOCUMENT_SCHEMES:
-        raise ValueError("document must be an http(s) link or a plain reference")
-    return value
+    id: UUID
+    filename: str
+    url: str
 
 
 class DeviceResponse(BaseModel):
@@ -45,7 +33,11 @@ class DeviceResponse(BaseModel):
     return_date: dt.date | None = None
     delivery_doc: str | None = None
     return_doc: str | None = None
+    delivery_file: DocumentFile | None = None
+    return_file: DocumentFile | None = None
     asset_owner: str | None = None
+    # Only set by create/transfer: the movement just written, so its document can be uploaded.
+    movement_id: UUID | None = None
 
 
 class MovementResponse(BaseModel):
@@ -55,6 +47,7 @@ class MovementResponse(BaseModel):
     to_user: str | None = None
     status: MovementStatus
     document: str | None = None
+    file: DocumentFile | None = None
 
 
 class DeviceCreate(BaseModel):
@@ -67,18 +60,12 @@ class DeviceCreate(BaseModel):
     asset_owner: str = Field(min_length=1)
     holder: str | None = None
     date: dt.date
-    document: str | None = None
-
-    _document_safe = field_validator("document")(_check_document)
 
 
 class TransferRequest(BaseModel):
     destination: Destination
     to_user: str | None = None
     date: dt.date
-    document: str | None = None
-
-    _document_safe = field_validator("document")(_check_document)
 
     @model_validator(mode="after")
     def _check_to_user(self) -> TransferRequest:

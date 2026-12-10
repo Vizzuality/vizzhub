@@ -36,6 +36,17 @@ export const assetInventoryApi = {
     return data;
   },
 
+  uploadMovementDocument: async (movementId: string, file: File): Promise<MovementResponse> => {
+    const form = new FormData();
+    form.append('file', file);
+    const { data } = await api.post<MovementResponse>(
+      `${ROOT}/movements/${movementId}/document`,
+      form,
+      { headers: { 'Content-Type': undefined } },
+    );
+    return data;
+  },
+
   updateDevice: async (rowId: string, body: DeviceUpdate): Promise<DeviceResponse> => {
     const { data } = await api.patch<DeviceResponse>(`${BASE}/${rowId}`, body);
     return data;
