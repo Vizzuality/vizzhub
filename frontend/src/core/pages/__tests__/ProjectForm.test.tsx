@@ -120,7 +120,12 @@ describe('ProjectForm', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     server.resetHandlers();
-    server.use(http.get(`${BASE}/users`, () => HttpResponse.json([PM_USER])));
+    // The global default has no FX rate: once the debounced preview resolves the
+    // no-rate guard blocks submit, so tests raced it (lost only on slow CI runners).
+    server.use(
+      http.get(`${BASE}/users`, () => HttpResponse.json([PM_USER])),
+      http.get(`${BASE}/projects/budget-preview`, () => HttpResponse.json({ budget_eur: 50000 })),
+    );
   });
 
   describe('Create Mode — Rendering', () => {
