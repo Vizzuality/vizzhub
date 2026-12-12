@@ -87,7 +87,8 @@ SCHEDULED_JOBS = {
         "schedule": "Daily 06:00 UTC",
         "description": (
             "Refreshes the POL09 support windows from public lifecycle sources and proposes "
-            "prohibited-library candidates, announcing new ones to the leadership channel"
+            "prohibited-library candidates, announcing new ones to the channel picked in "
+            "the alert admin (leadership by default)"
         ),
         "channel_setting_key": "leadership_channel_id",
         "channel_label": "Leadership Channel",

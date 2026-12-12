@@ -45,14 +45,17 @@ async def _enabled_alert(db: AsyncSession) -> AlertDefinitionDB | None:
 
 
 async def _notify(db: AsyncSession, candidates: list[SbomPolicyCandidateDB]) -> int:
-    """Post one message to the leadership channel; returns how many were sent."""
+    """Post one message to the alert's channel; returns how many were sent."""
     if not candidates:
         return 0
     alert = await _enabled_alert(db)
     if alert is None:
         return 0
     bot_token = await get_slack_bot_token(db)
-    channel = await get_slack_leadership_channel(db)
+    # The channel picked in the alert admin, else the leadership channel.
+    channel = (alert.config_json or {}).get(
+        "recipient_slack_channel_id"
+    ) or await get_slack_leadership_channel(db)
     if not bot_token or not channel:
         logger.warning("sbom_candidate_notice_skipped", reason="slack not configured")
         return 0

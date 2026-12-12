@@ -31,7 +31,7 @@ def _candidate(name: str, ecosystem: str = "npm") -> SbomPolicyCandidateDB:
     )
 
 
-async def _alert(db: AsyncSession, enabled: bool = True) -> None:
+async def _alert(db: AsyncSession, enabled: bool = True, channel_id: str = "") -> None:
     definition = AlertDefinitionDB(
         name="sbom_policy_candidate",
         description="d",
@@ -39,6 +39,7 @@ async def _alert(db: AsyncSession, enabled: bool = True) -> None:
         channel_type="leadership",
         schedule="daily",
         is_enabled=enabled,
+        config_json={"recipient_slack_channel_id": channel_id},
     )
     db.add(definition)
     await db.flush()
@@ -221,6 +222,20 @@ async def test_job_posts_one_message_for_new_candidates(
     assert "2 new prohibited-library candidate(s)" in text
     assert "crypto-js (npm)" in text and "pycrypto (pypi)" in text
     assert "/sbom/compliance/candidates" in text
+
+
+@pytest.mark.asyncio
+async def test_job_posts_to_the_channel_picked_in_the_admin(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _patch(monkeypatch, [_candidate("crypto-js")])
+    sent.pop(0)
+    await _alert(db_session, channel_id="CPICKED")
+
+    result = await job.refresh_sbom_policy_catalog({"db": db_session})
+
+    assert result["alerts_sent"] == 1
+    assert [channel for channel, _ in sent] == ["CPICKED"]
 
 
 @pytest.mark.asyncio
