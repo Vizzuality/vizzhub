@@ -88,6 +88,7 @@ export interface CoverageRow {
   fidelity: Fidelity | null;
   open_findings: number;
   policy_checked: boolean;
+  policy_scope: 'deployed' | 'repository' | null;
 }
 
 export interface PlatformService {
@@ -255,6 +256,7 @@ export interface SupportWindow {
   line: string;
   end_of_support: string | null;
   source: string;
+  in_use: boolean;
 }
 
 export interface WindowComponentFreshness {
@@ -301,9 +303,25 @@ export interface PolicyCandidate {
 export interface CatalogChange {
   at: string;
   actor_name: string | null;
+  origin: HistoryOrigin;
   action: string;
   subject: string;
   detail: string;
+}
+
+export type HistoryKind = 'libraries' | 'candidates' | 'windows';
+export type HistoryOrigin = 'people' | 'refresh';
+
+export interface CatalogHistoryQuery {
+  page: number;
+  kind?: HistoryKind;
+  origin?: HistoryOrigin;
+  q?: string;
+}
+
+export interface CatalogHistoryPage {
+  items: CatalogChange[];
+  total: number;
 }
 
 export interface CandidateApprovalInput {

@@ -140,14 +140,46 @@ describe('SbomCoverage open findings', () => {
       fidelity: null,
     };
     const rows: CoverageRow[] = [
-      { ...base, project_id: 'a', project_name: 'Alpha', open_findings: 2, policy_checked: true },
-      { ...base, project_id: 'b', project_name: 'Beta', open_findings: 0, policy_checked: true },
-      { ...base, project_id: 'c', project_name: 'Gamma', open_findings: 0, policy_checked: false },
+      {
+        ...base,
+        project_id: 'a',
+        project_name: 'Alpha',
+        open_findings: 2,
+        policy_checked: true,
+        policy_scope: 'deployed',
+      },
+      {
+        ...base,
+        project_id: 'b',
+        project_name: 'Beta',
+        open_findings: 0,
+        policy_checked: true,
+        policy_scope: 'deployed',
+      },
+      {
+        ...base,
+        project_id: 'c',
+        project_name: 'Gamma',
+        open_findings: 0,
+        policy_checked: false,
+        policy_scope: null,
+      },
+      {
+        ...base,
+        project_id: 'd',
+        project_name: 'Delta',
+        status: 'never',
+        open_findings: 0,
+        policy_checked: true,
+        policy_scope: 'repository',
+      },
     ];
     server.use(http.get('/api/sbom/coverage', () => HttpResponse.json(rows)));
     renderWithProviders(<SbomCoverage />, '/sbom/coverage');
     expect(await screen.findByRole('columnheader', { name: 'Policy' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'SBOM' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Production' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Staging' })).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader', { name: 'Status' })).toHaveLength(2);
     expect(screen.getByRole('link', { name: '2 open' })).toHaveAttribute(
       'href',
       '/sbom/compliance?project_id=a',
@@ -156,6 +188,9 @@ describe('SbomCoverage open findings', () => {
     expect(within(beta).getAllByText('ok')).toHaveLength(2);
     const gamma = screen.getByRole('row', { name: /Gamma/ });
     expect(within(gamma).getByText('not checked')).toBeInTheDocument();
+    const delta = screen.getByRole('row', { name: /Delta/ });
+    expect(within(delta).getByText('ok · repo only')).toBeInTheDocument();
+    expect(within(delta).queryByText('ok')).toBeNull();
   });
 });
 
@@ -173,9 +208,34 @@ const CATALOG: PolicyCatalog = {
     },
   ],
   windows: [
-    { component: 'python', line: '3.9', end_of_support: '2025-10-31', source: 'endoflife.date' },
-    { component: 'python', line: '3.13', end_of_support: null, source: 'endoflife.date' },
-    { component: 'node', line: '24', end_of_support: '2028-04-30', source: 'endoflife.date' },
+    {
+      component: 'python',
+      line: '3.9',
+      end_of_support: '2025-10-31',
+      source: 'endoflife.date',
+      in_use: true,
+    },
+    {
+      component: 'python',
+      line: '3.13',
+      end_of_support: null,
+      source: 'endoflife.date',
+      in_use: false,
+    },
+    {
+      component: 'python',
+      line: '2.7',
+      end_of_support: '2020-01-01',
+      source: 'endoflife.date',
+      in_use: false,
+    },
+    {
+      component: 'node',
+      line: '24',
+      end_of_support: '2028-04-30',
+      source: 'endoflife.date',
+      in_use: false,
+    },
   ],
   window_components: [
     { component: 'node', refreshed_at: '2026-12-08T06:00:00Z', stale: false },
@@ -206,6 +266,7 @@ const HISTORY: CatalogChange[] = [
   {
     at: '2026-12-02T09:30:00Z',
     actor_name: null,
+    origin: 'refresh',
     action: 'window_added',
     subject: 'python 3.14',
     detail: 'Support ends 2030-10-31',
@@ -238,7 +299,9 @@ function useCatalogHandlers(candidates: PolicyCandidate[] = [candidate()]): void
   server.use(
     http.get('/api/sbom/policy/catalog', () => HttpResponse.json(CATALOG)),
     http.get('/api/sbom/policy/candidates', () => HttpResponse.json(candidates)),
-    http.get('/api/sbom/policy/catalog/history', () => HttpResponse.json(HISTORY)),
+    http.get('/api/sbom/policy/catalog/history', () =>
+      HttpResponse.json({ items: HISTORY, total: HISTORY.length }),
+    ),
     http.get('/api/sbom/policy/findings', () => HttpResponse.json([])),
     http.get('/api/sbom/policy/status', () => HttpResponse.json(RUN_STATUS)),
   );
@@ -280,6 +343,35 @@ describe('Compliance tab', () => {
     const node = screen.getByRole('table', { name: /node/ });
     expect(within(node).getByText(/Refreshed/)).toHaveTextContent('2026-12-08');
     expect(within(node).queryByText('More than 7 days old')).toBeNull();
+  });
+
+  it('rules fold old unused lines and keep lines a project still runs', async () => {
+    useCatalogHandlers();
+    const user = userEvent.setup();
+    renderCompliance('/sbom/compliance/rules', ADMIN);
+    const python = await screen.findByRole('table', { name: /python/ });
+    const inUse = within(python).getByRole('row', { name: /3\.9/ });
+    expect(within(inUse).getByText('yes')).toBeInTheDocument();
+    expect(within(python).queryByText('2.7')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show 1 older lines' }));
+    expect(within(screen.getByRole('table', { name: /python/ })).getByText('2.7')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide older lines' })).toBeInTheDocument();
+  });
+
+  it('rules filter prohibited libraries by name and ecosystem', async () => {
+    useCatalogHandlers();
+    const user = userEvent.setup();
+    renderCompliance('/sbom/compliance/rules', ADMIN);
+    expect(await screen.findByText('left-pad')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Search libraries'), 'nothing-like-it');
+    expect(await screen.findByText('No libraries match')).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('Search libraries'));
+    expect(await screen.findByText('left-pad')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Filter by ecosystem'), 'npm');
+    expect(screen.getByText('left-pad')).toBeInTheDocument();
   });
 
   it('non-admin sees no Approve/Dismiss/Remove/Add buttons', async () => {
@@ -403,6 +495,42 @@ describe('Compliance tab', () => {
     expect(await screen.findByText('python 3.14')).toBeInTheDocument();
     expect(screen.getByText('system')).toBeInTheDocument();
     expect(screen.getByText('Support window added')).toBeInTheDocument();
+  });
+
+  it('history sends its filters and pages to the API', async () => {
+    useCatalogHandlers();
+    const seen: URLSearchParams[] = [];
+    server.use(
+      http.get('/api/sbom/policy/catalog/history', ({ request }) => {
+        seen.push(new URL(request.url).searchParams);
+        return HttpResponse.json({ items: HISTORY, total: 120 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderCompliance('/sbom/compliance/history', ADMIN);
+    expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument();
+    expect(seen[0].get('offset')).toBe('0');
+    expect(seen[0].get('limit')).toBe('50');
+
+    await user.click(screen.getAllByRole('button').at(-1)!);
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
+    expect(seen.at(-1)?.get('offset')).toBe('50');
+
+    await user.selectOptions(screen.getByLabelText('Origin'), 'people');
+    await waitFor(() => expect(seen.at(-1)?.get('origin')).toBe('people'));
+    expect(seen.at(-1)?.get('offset')).toBe('0');
+    await user.selectOptions(screen.getByLabelText('Change type'), 'windows');
+    await waitFor(() => expect(seen.at(-1)?.get('kind')).toBe('windows'));
+  });
+
+  it('orders the compliance tabs as the pipeline: candidates, rules, findings, history', async () => {
+    useCatalogHandlers();
+    renderCompliance('/sbom/compliance/history', ADMIN);
+    const nav = await screen.findByRole('navigation', { name: 'Compliance sections' });
+    const labels = within(nav)
+      .getAllByRole('link')
+      .map((link) => link.textContent?.replace(/ \(\d+\)$/, ''));
+    expect(labels).toEqual(['Candidates', 'Rules', 'Findings', 'History']);
   });
 
   it('lists pending candidates first with status=all and requests status=all', async () => {

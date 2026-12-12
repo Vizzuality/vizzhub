@@ -309,7 +309,8 @@ export const queryKeys = {
       ['sbom', 'policy', 'exceptions', active] as const,
     policyCatalog: () => ['sbom', 'policy', 'catalog'] as const,
     policyCandidates: (status: string) => ['sbom', 'policy', 'candidates', status] as const,
-    policyCatalogHistory: () => ['sbom', 'policy', 'catalog-history'] as const,
+    policyCatalogHistory: (params: Record<string, string | number>) =>
+      ['sbom', 'policy', 'catalog-history', params] as const,
     policyAll: () => ['sbom', 'policy'] as const,
   },
   devstack: {

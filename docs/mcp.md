@@ -523,6 +523,40 @@ A project's SBOM history, newest first, without package lists. Gated `sbom:view`
 
 **Returns:** JSON `{project_id, url, documents}`.
 
+### `sbom_list_candidates`
+
+Prohibited-library candidates proposed by the daily scan (POL09). Gated `sbom:view`.
+
+**Parameters:** `status` (`pending` default, `approved`, `dismissed`, `all`).
+
+**Returns:** JSON `{items, total, url}`; each item has id, ecosystem, name, signals, evidence, projects, status, first_seen_at, decided_at and note. The docstring carries the approval criterion.
+
+### `sbom_get_rules`
+
+Prohibited libraries and support windows. Gated `sbom:view`.
+
+**Parameters:** `query` (library name substring), `ecosystem` (`npm`/`pypi`), `include_older` (default false).
+
+**Returns:** JSON `{prohibited, windows, older_lines_hidden, window_components, url}`. By default `windows` holds only current lines (supported, ended within the last year, or `in_use`); `older_lines_hidden` counts the rest.
+
+### `sbom_list_findings`
+
+Live projects breaking a policy rule, with deadlines. Gated `sbom:view`.
+
+**Parameters:** `status`, `rule`, `project_id`, `limit` (default 200, max 500).
+
+**Returns:** JSON `{items, total, truncated, url}`; items as `GET /sbom/policy/findings` plus the project SBOM `url`. Without `status`, unresolved findings only.
+
+### `sbom_get_rules_history`
+
+Change log of the rules, newest first. Gated `sbom:view`.
+
+**Parameters:** `kind` (`libraries`, `candidates`, `windows`), `origin` (`people`, `refresh`), `query` (subject substring), `page`, `page_size` (default 50, max 200).
+
+**Returns:** JSON `{items, total, page, page_size, url}`; each item at, origin, action, subject, detail.
+
+Policy reads never return people's names (`added_by_name`, `decided_by_name`, `actor_name` are dropped): the `sbom_` prefix is open to service identities.
+
 ## Authentication
 
 ### Overview
@@ -978,6 +1012,15 @@ The asset inventory registries (`asset-inventory-equipments`, `asset-inventory-m
 | `portfolio_rename_program` | `portfolio:manage` | Rename an existing program |
 | `portfolio_update_profile` | `portfolio:manage` | PATCH narrative profile fields; empty string clears a field |
 | `portfolio_set_tags` | `portfolio:manage` | Replace a program's terms for one taxonomy (names resolved server-side; empty list clears) |
+
+### SBOM Write Tools (4)
+
+| Tool | Permission | Description |
+|---|---|---|
+| `sbom_approve_candidate` | admin | Approve a pending candidate as a prohibited library (`replacement`, optional `note`) |
+| `sbom_dismiss_candidate` | admin | Dismiss a pending candidate (`note` required) |
+| `sbom_add_prohibited` | admin | Prohibit a library by hand (`ecosystem`, `name`, `replacement`, `reason`) |
+| `sbom_remove_prohibited` | admin | Remove a prohibited library (`library_id`, `reason`) |
 
 ### Queue Management Tools (4)
 

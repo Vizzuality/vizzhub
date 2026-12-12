@@ -119,6 +119,15 @@ def _staging_status(
     return _status(deploy, sbom_at)
 
 
+def _policy_scope(
+    checked: bool, has_production_sbom: bool
+) -> Literal["deployed", "repository"] | None:
+    # The check reads the current production documents; without them it sees only the repo.
+    if not checked:
+        return None
+    return "deployed" if has_production_sbom else "repository"
+
+
 def _build_row(
     project: ProjectDB,
     by_name: dict[str, SbomRepositoryDB],
@@ -152,6 +161,7 @@ def _build_row(
         fidelity=fidelity.get(project.id),
         open_findings=open_findings[project.id],
         policy_checked=project.id in checked,
+        policy_scope=_policy_scope(project.id in checked, project.id in fidelity),
     )
 
 

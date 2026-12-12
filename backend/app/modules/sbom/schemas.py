@@ -98,6 +98,8 @@ class CoverageRow(BaseModel):
     open_findings: int
     # False until the policy check has run on the project without failing.
     policy_checked: bool
+    # What the last check could read: the deployed production SBOM, or only the repository.
+    policy_scope: Literal["deployed", "repository"] | None
 
 
 def _blank_to_none(value: str | None) -> str | None:
@@ -355,6 +357,8 @@ class SupportWindow(BaseModel):
     line: str
     end_of_support: date | None
     source: str
+    # A live project still runs this line: an unresolved runtime or base-system finding cites it.
+    in_use: bool = False
 
 
 class WindowComponentFreshness(BaseModel):
@@ -388,9 +392,16 @@ class PolicyCandidate(BaseModel):
 class CatalogChange(BaseModel):
     at: datetime
     actor_name: str | None
+    # "refresh" for the automatic daily refresh, "people" for a change someone made.
+    origin: Literal["people", "refresh"]
     action: str
     subject: str
     detail: str
+
+
+class CatalogHistoryPage(BaseModel):
+    items: list[CatalogChange]
+    total: int
 
 
 class CandidateApproval(BaseModel):

@@ -3,7 +3,8 @@ import type {
   CandidateApprovalInput,
   CandidateDismissalInput,
   CandidateStatus,
-  CatalogChange,
+  CatalogHistoryPage,
+  CatalogHistoryQuery,
   CollectorComponent,
   CollectorComponentInput,
   ComponentFilters,
@@ -28,6 +29,8 @@ import type {
   SbomPageResult,
   SearchResult,
 } from '../types/sbom';
+
+export const HISTORY_PAGE_SIZE = 50;
 
 export const sbomApi = {
   search: async (
@@ -228,8 +231,16 @@ export const sbomApi = {
     return response.data;
   },
 
-  getPolicyCatalogHistory: async (): Promise<CatalogChange[]> => {
-    const response = await api.get<CatalogChange[]>('/sbom/policy/catalog/history');
+  getPolicyCatalogHistory: async (query: CatalogHistoryQuery): Promise<CatalogHistoryPage> => {
+    const response = await api.get<CatalogHistoryPage>('/sbom/policy/catalog/history', {
+      params: {
+        limit: HISTORY_PAGE_SIZE,
+        offset: (query.page - 1) * HISTORY_PAGE_SIZE,
+        ...(query.kind && { kind: query.kind }),
+        ...(query.origin && { origin: query.origin }),
+        ...(query.q && { q: query.q }),
+      },
+    });
     return response.data;
   },
 

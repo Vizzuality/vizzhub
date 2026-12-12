@@ -6,7 +6,8 @@ import type {
   CandidateApprovalInput,
   CandidateDismissalInput,
   CandidateStatus,
-  CatalogChange,
+  CatalogHistoryPage,
+  CatalogHistoryQuery,
   CollectorComponent,
   CollectorComponentInput,
   ComponentFilters,
@@ -299,10 +300,12 @@ export function usePolicyCandidates(status: CandidateStatus): UseQueryResult<Pol
   });
 }
 
-export function usePolicyCatalogHistory(): UseQueryResult<CatalogChange[]> {
+export function usePolicyCatalogHistory(
+  query: CatalogHistoryQuery,
+): UseQueryResult<CatalogHistoryPage> {
   return useQuery({
-    queryKey: queryKeys.sbom.policyCatalogHistory(),
-    queryFn: () => sbomApi.getPolicyCatalogHistory(),
+    queryKey: queryKeys.sbom.policyCatalogHistory({ ...query }),
+    queryFn: () => sbomApi.getPolicyCatalogHistory(query),
     placeholderData: keepPreviousData,
   });
 }

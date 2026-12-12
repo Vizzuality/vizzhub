@@ -11,7 +11,7 @@ _SKILL_CONTENT = _SKILL_PATH.read_text(encoding="utf-8") if _SKILL_PATH.exists()
 
 _INSTRUCTIONS = """\
 **CRITICAL — HUMAN-IN-THE-LOOP FOR WRITES:** Write tools (iso_*, playbook_*, portfolio_*,
-capacity_plan_*, accrual write tools) NEVER execute directly — they only queue a command and return a summary.
+capacity_plan_*, accrual and sbom write tools) NEVER execute directly — they only queue a command and return a summary.
 `approve_command` and `approve_all` are NOT shortcuts for the assistant to
 complete its task. They MUST ONLY be called AFTER the human user has seen
 the summary in chat and explicitly confirmed (e.g. "ok", "approve", "sí",
@@ -57,6 +57,13 @@ by hand: months before open_period_start are frozen and no write tool changes th
 elapsed months of the open period show as recognized but are still editable, so explain \
 any warning a write tool returns before asking for approval. Investigate with accrual_find_inconsistencies, cross-check with tracker_* \
 (budget, dates, invoices), then propose accrual_move_line / accrual_set_cells.
+
+SBOM policy (POL09): candidates (sbom_list_candidates, proposed by a daily scan) feed \
+the rules (sbom_get_rules: prohibited libraries and support windows); findings \
+(sbom_list_findings) are live projects breaking a rule, with deadlines; \
+sbom_get_rules_history is the change log. Rule writes are admin only and queued: \
+judge a candidate against the approval criterion in sbom_approve_candidate before \
+proposing it.
 
 FA mapping (Capacity short codes → Users full names): \
 FE=Frontend Developer, BE=Backend Developer, Design=Designer, \

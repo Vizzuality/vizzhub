@@ -23,6 +23,7 @@ from app.modules.sbom.models import (
     SbomDocumentProjectDB,
     SbomRepositoryDB,
 )
+from app.modules.sbom.models.policy import SbomPolicyProjectStatusDB
 from app.modules.sbom.services import storage
 from tests.conftest import assign_roles, seed_roles
 
@@ -652,6 +653,28 @@ async def test_coverage_reports_least_exact_fidelity(
     assert rows["a-mixed"]["fidelity"] == "rebuilt"
     assert rows["b-exact"]["fidelity"] == "exact"
     assert rows["c-none"]["fidelity"] is None
+
+
+@pytest.mark.asyncio
+async def test_coverage_policy_scope_is_deployed_only_with_a_current_production_sbom(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    deployed = await _project(db_session, name="a-deployed")
+    staging_only = await _project(db_session, name="b-staging")
+    await _document(db_session, deployed)
+    await _document(db_session, staging_only, environment="staging")
+    for project in (deployed, staging_only):
+        db_session.add(
+            SbomPolicyProjectStatusDB(
+                project_id=project.id, last_run_at=NOW, ok=True, error=None, undetermined=[]
+            )
+        )
+    await db_session.flush()
+
+    rows = {r["project_name"]: r for r in (await client.get("/api/sbom/coverage")).json()}
+
+    assert rows["a-deployed"]["policy_scope"] == "deployed"
+    assert rows["b-staging"]["policy_scope"] == "repository"
 
 
 @pytest.mark.asyncio

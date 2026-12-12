@@ -8,10 +8,11 @@ interface Section {
   end: boolean;
 }
 
+// Pipeline order: candidates feed the rules, findings apply them. Findings stays the index route.
 const SECTIONS: readonly Section[] = [
-  { to: '/sbom/compliance', label: 'Findings', end: true },
-  { to: '/sbom/compliance/rules', label: 'Rules', end: false },
   { to: '/sbom/compliance/candidates', label: 'Candidates', end: false },
+  { to: '/sbom/compliance/rules', label: 'Rules', end: false },
+  { to: '/sbom/compliance', label: 'Findings', end: true },
   { to: '/sbom/compliance/history', label: 'History', end: false },
 ];
 

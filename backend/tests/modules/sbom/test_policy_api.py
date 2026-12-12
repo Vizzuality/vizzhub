@@ -472,3 +472,9 @@ async def test_coverage_marks_projects_without_a_successful_check(
         "never": False,
         "broken": False,
     }
+    # No production SBOM: the check could only read the repository.
+    assert {r["project_name"]: r["policy_scope"] for r in rows} == {
+        "widget": "repository",
+        "never": None,
+        "broken": None,
+    }

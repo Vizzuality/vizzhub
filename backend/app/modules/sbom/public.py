@@ -7,12 +7,22 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.sbom.models.policy_catalog import (
+    SbomPolicyCandidateDB,
+    SbomPolicyProhibitedLibraryDB,
+)
+from app.modules.sbom.policy import catalog_service
+from app.modules.sbom.policy.read_service import list_findings
 from app.modules.sbom.schemas import (
+    CandidateApproval,
+    CandidateDismissal,
     ComponentOut,
     CoverageRow,
     DocumentSummary,
     Page,
     PlatformServiceOut,
+    ProhibitedLibraryCreate,
+    ProhibitedLibraryRemoval,
     SearchHit,
     SearchResult,
 )
@@ -53,19 +63,27 @@ async def project_sbom_snapshot(
 
 
 __all__ = [
+    "CandidateApproval",
+    "CandidateDismissal",
     "ComponentOut",
     "CoverageRow",
     "DocumentSummary",
     "Page",
     "PlatformServiceOut",
+    "ProhibitedLibraryCreate",
+    "ProhibitedLibraryRemoval",
+    "SbomPolicyCandidateDB",
+    "SbomPolicyProhibitedLibraryDB",
     "SearchHit",
     "SearchResult",
+    "catalog_service",
     "cyclonedx_to_spdx",
     "get_coverage",
     "get_project_current",
     "get_project_history",
     "get_project_platform",
     "list_components",
+    "list_findings",
     "project_sbom_snapshot",
     "sbom_project_scope",
     "search_packages",

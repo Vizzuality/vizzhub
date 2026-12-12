@@ -943,7 +943,7 @@ export const handlers = [
     HttpResponse.json({ last_run_at: null, failed: [], not_checked: [] }),
   ),
   http.get(`${BASE}/sbom/policy/exceptions`, () => HttpResponse.json([])),
-  http.get(`${BASE}/sbom/policy/catalog/history`, () => HttpResponse.json([])),
+  http.get(`${BASE}/sbom/policy/catalog/history`, () => HttpResponse.json({ items: [], total: 0 })),
   http.get(`${BASE}/sbom/policy/catalog`, () =>
     HttpResponse.json({
       prohibited: [],

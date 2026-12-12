@@ -14,6 +14,7 @@ from mcp_server.handlers import capacity as capacity_handler
 from mcp_server.handlers import iso_docs as iso_handler
 from mcp_server.handlers import playbook as playbook_handler
 from mcp_server.handlers import portfolio as portfolio_handler
+from mcp_server.handlers import sbom as sbom_handler
 from mcp_server.services.command_service import CommandService
 from mcp_server.tools._annotations import COMMAND_GATE, READ_ONLY
 from mcp_server.tools._shared import refuse_service_identity, to_json
@@ -26,6 +27,7 @@ _MODULE_PERMISSIONS = {
     "portfolio": Action.PORTFOLIO_MANAGE,
     "capacity": Action.CAPACITY_MANAGE,
     "accrual": Action.ALL,
+    "sbom": Action.ALL,
 }
 
 _MODULE_EXECUTORS = {
@@ -34,6 +36,7 @@ _MODULE_EXECUTORS = {
     "portfolio": portfolio_handler.execute,
     "capacity": capacity_handler.execute,
     "accrual": accrual_handler.execute,
+    "sbom": sbom_handler.execute,
 }
 
 

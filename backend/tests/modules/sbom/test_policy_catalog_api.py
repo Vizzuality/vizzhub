@@ -10,6 +10,9 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.models.project import ProjectDB, ProjectStatus
+from app.core.models.user import UserDB
+from app.modules.sbom.models.policy import SbomPolicyFindingDB
 from app.modules.sbom.models.policy_catalog import (
     SbomPolicyCandidateDB,
     SbomPolicyCatalogChangeDB,
@@ -18,7 +21,7 @@ from app.modules.sbom.models.policy_catalog import (
 )
 from app.modules.sbom.policy.catalog import load_catalog
 from app.modules.sbom.policy.window_refresh import refresh_support_windows
-from tests.modules.sbom.test_policy_api import Login, login  # noqa: F401
+from tests.modules.sbom.test_policy_api import Login, login, project  # noqa: F401
 
 BASE = "/api/sbom/policy"
 pytestmark = pytest.mark.asyncio
@@ -183,7 +186,7 @@ async def test_remove_library_soft_deletes(client: AsyncClient, db_session: Asyn
     assert response.status_code == 204
     assert library.removed_at is not None
     assert ("npm", "crypto-js") not in (await load_catalog(db_session)).prohibited
-    history = (await client.get(f"{BASE}/catalog/history")).json()
+    history = (await client.get(f"{BASE}/catalog/history")).json()["items"]
     assert history[0]["action"] == "library_removed"
     assert history[0]["actor_name"] == "Admin Tester"
     again = await client.request("DELETE", url, json={"reason": "twice"})
@@ -336,6 +339,110 @@ async def test_catalog_orders_lines_numerically(
         ("python", "3.16"),
         ("python", "next"),
     ]
+
+
+async def test_catalog_marks_lines_cited_by_unresolved_findings(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    project: ProjectDB,  # noqa: F811
+) -> None:
+    for line in ("16", "18", "20"):
+        db_session.add(_endoflife_window("node", line, timedelta(days=1)))
+    await db_session.flush()
+    migrated = ProjectDB(
+        name="migrated", code="MIG", status=ProjectStatus.LIVE.value, github_repo="acme/migrated"
+    )
+    db_session.add(migrated)
+    await db_session.flush()
+    await _runtime_finding(db_session, project, "node", "18.19.0", status="open")
+    await _runtime_finding(db_session, migrated, "node", "16.20.2", status="resolved")
+
+    windows = (await client.get(f"{BASE}/catalog")).json()["windows"]
+
+    assert {w["line"]: w["in_use"] for w in windows} == {"16": False, "18": True, "20": False}
+
+
+async def _runtime_finding(
+    db: AsyncSession, owner: ProjectDB, component: str, version: str, *, status: str
+) -> None:
+    now = datetime.now(UTC)
+    db.add(
+        SbomPolicyFindingDB(
+            project_id=owner.id,
+            rule="unsupported_runtime",
+            subject=component,
+            detected_version=version,
+            locations=[".nvmrc"],
+            source="repository",
+            status=status,
+            first_detected_at=now,
+            effective_at=now,
+            deadline_at=now + timedelta(days=90),
+            last_seen_at=now,
+            resolved_at=now if status == "resolved" else None,
+        )
+    )
+    await db.flush()
+
+
+def _change(
+    action: str, subject: str, *, at: datetime, human: UUID | None
+) -> SbomPolicyCatalogChangeDB:
+    return SbomPolicyCatalogChangeDB(
+        at=at, actor_id=human, action=action, subject=subject, detail="d"
+    )
+
+
+async def test_history_filters_by_kind_origin_and_subject(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    login: Login,  # noqa: F811
+) -> None:
+    await login("admin")
+    admin_id = (await db_session.execute(select(UserDB.id))).scalars().first()
+    now = datetime.now(UTC)
+    db_session.add_all(
+        [
+            _change("library_added", "npm:crypto-js", at=now, human=admin_id),
+            _change("candidate_dismissed", "npm:left_pad", at=now, human=admin_id),
+            _change("window_added", "node 24", at=now, human=None),
+            _change("window_manual", "node 22", at=now, human=admin_id),
+        ]
+    )
+    await db_session.flush()
+
+    async def subjects(**params: str) -> list[str]:
+        body = (await client.get(f"{BASE}/catalog/history", params=params)).json()
+        return sorted(item["subject"] for item in body["items"])
+
+    assert await subjects(kind="windows") == ["node 22", "node 24"]
+    assert await subjects(origin="refresh") == ["node 24"]
+    assert await subjects(origin="people", kind="windows") == ["node 22"]
+    assert await subjects(kind="candidates") == ["npm:left_pad"]
+    # LIKE wildcards in the query are matched literally.
+    assert await subjects(q="left_") == ["npm:left_pad"]
+    assert await subjects(q="%") == []
+    bad = await client.get(f"{BASE}/catalog/history", params={"kind": "nope"})
+    assert bad.status_code == 400
+
+
+async def test_history_pages_newest_first_with_total(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    login: Login,  # noqa: F811
+) -> None:
+    await login("admin")
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    db_session.add_all(
+        _change("window_added", f"node {i}", at=start + timedelta(minutes=i), human=None)
+        for i in range(5)
+    )
+    await db_session.flush()
+
+    page = (await client.get(f"{BASE}/catalog/history", params={"limit": 2, "offset": 2})).json()
+
+    assert page["total"] == 5
+    assert [item["subject"] for item in page["items"]] == ["node 2", "node 1"]
 
 
 @pytest.mark.usefixtures("admin")

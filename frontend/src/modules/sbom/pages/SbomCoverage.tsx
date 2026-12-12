@@ -45,16 +45,33 @@ function PolicyCell({ row }: Readonly<{ row: CoverageRow }>): JSX.Element {
       </span>
     );
   }
-  const checked = row.policy_checked;
-  return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap text-foreground">
-      <span
-        className={cn(
-          'inline-block h-2 w-2 shrink-0 rounded-full',
-          checked ? 'bg-green-500' : 'bg-muted-foreground',
-        )}
+  if (!row.policy_checked) {
+    return <PolicyLabel dot="bg-muted-foreground" text="not checked" />;
+  }
+  // Green only when the check read what is deployed; a repository-only pass is weaker.
+  if (row.policy_scope === 'repository') {
+    return (
+      <PolicyLabel
+        dot="bg-muted-foreground"
+        text="ok · repo only"
+        title="Checked against the repository only: no production SBOM to check what is deployed"
       />
-      {checked ? 'ok' : 'not checked'}
+    );
+  }
+  return <PolicyLabel dot="bg-green-500" text="ok" />;
+}
+
+interface PolicyLabelProps {
+  readonly dot: string;
+  readonly text: string;
+  readonly title?: string;
+}
+
+function PolicyLabel({ dot, text, title }: PolicyLabelProps): JSX.Element {
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-foreground" title={title}>
+      <span className={cn('inline-block h-2 w-2 shrink-0 rounded-full', dot)} />
+      {text}
     </span>
   );
 }
@@ -97,15 +114,27 @@ export default function SbomCoverage(): JSX.Element {
       <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="w-full text-sm">
           <thead>
+            <tr className="text-left text-muted-foreground">
+              <th rowSpan={2} className="border-b px-3 py-2 align-bottom font-medium">
+                Project
+              </th>
+              <th rowSpan={2} className="border-b px-3 py-2 align-bottom font-medium">
+                Repository
+              </th>
+              <th colSpan={4} className="border-l px-3 pt-2 font-medium text-foreground">
+                Production
+              </th>
+              <th className="border-l px-3 pt-2 font-medium text-foreground">Staging</th>
+              <th rowSpan={2} className="border-b border-l px-3 py-2 align-bottom font-medium">
+                Policy
+              </th>
+            </tr>
             <tr className="border-b text-left text-muted-foreground">
-              <th className="px-3 py-2 font-medium">Project</th>
-              <th className="px-3 py-2 font-medium">Repository</th>
-              <th className="px-3 py-2 font-medium">Last deploy</th>
-              <th className="px-3 py-2 font-medium">Last SBOM</th>
-              <th className="px-3 py-2 font-medium">SBOM</th>
-              <th className="px-3 py-2 font-medium">Fidelity</th>
-              <th className="px-3 py-2 font-medium">Staging</th>
-              <th className="px-3 py-2 font-medium">Policy</th>
+              <th className="border-l px-3 pb-2 font-medium">Last deploy</th>
+              <th className="px-3 pb-2 font-medium">Last SBOM</th>
+              <th className="px-3 pb-2 font-medium">Status</th>
+              <th className="px-3 pb-2 font-medium">Fidelity</th>
+              <th className="border-l px-3 pb-2 font-medium">Status</th>
             </tr>
           </thead>
           <tbody>
@@ -128,7 +157,7 @@ export default function SbomCoverage(): JSX.Element {
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2 font-mono tabular-nums">
+                  <td className="border-l px-3 py-2 font-mono tabular-nums">
                     {formatDate(row.last_deploy_at)}
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums">
@@ -144,7 +173,7 @@ export default function SbomCoverage(): JSX.Element {
                       <span className="text-muted-foreground">-</span>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="border-l px-3 py-2">
                     {row.staging_status ? (
                       <StatusDot status={row.staging_status} />
                     ) : (
@@ -153,7 +182,7 @@ export default function SbomCoverage(): JSX.Element {
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="border-l px-3 py-2">
                     <PolicyCell row={row} />
                   </td>
                 </tr>

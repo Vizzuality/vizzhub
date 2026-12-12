@@ -6,6 +6,7 @@ import { Label } from '@/shared/components/ui/label';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
 import { NativeSelect } from '@/shared/components/ui/native-select';
 import { useUrlState } from '@/shared/hooks/useUrlState';
+import { CandidateCriteria } from '../../components/CandidateCriteria';
 import { CandidateDecisionDialog } from '../../components/CandidateDecisionDialog';
 import type { CandidateDecisionTarget } from '../../components/CandidateDecisionDialog';
 import { usePolicyCandidates } from '../../hooks/useSbom';
@@ -123,6 +124,7 @@ export default function ComplianceCandidates(): JSX.Element {
           ))}
         </NativeSelect>
       </div>
+      <CandidateCriteria />
       {candidates.isError && (
         <p role="alert" className="text-sm text-destructive">
           Failed to load candidates

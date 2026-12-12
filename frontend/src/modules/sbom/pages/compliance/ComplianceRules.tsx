@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Action, Can, usePermission } from '@/core/permissions';
 import { Button } from '@/shared/components/ui/button';
+import { Input } from '@/shared/components/ui/input';
 import { LoadingSpinner } from '@/shared/components/ui/loading-spinner';
+import { NativeSelect } from '@/shared/components/ui/native-select';
+import { useUrlState } from '@/shared/hooks/useUrlState';
 import { AddLibraryDialog, RemoveLibraryDialog } from '../../components/LibraryDialogs';
+import { useDebouncedField } from '../../hooks/useDebouncedField';
 import { usePolicyCatalog } from '../../hooks/useSbom';
 import type {
   ProhibitedLibrary,
@@ -10,8 +14,29 @@ import type {
   WindowComponentFreshness,
 } from '../../types/sbom';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Lines that ended within this window stay visible: they are the next ones projects migrate off.
+const RECENT_END_DAYS = 365;
+
+const urlSchema = {
+  q: { defaultValue: '' },
+  ecosystem: { defaultValue: 'all' },
+  older: { defaultValue: false },
+};
+
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
+}
+
+function isCurrentLine(window: SupportWindow, now: Date): boolean {
+  if (window.in_use || window.end_of_support === null) return true;
+  return new Date(window.end_of_support).getTime() >= now.getTime() - RECENT_END_DAYS * DAY_MS;
+}
+
+function matchesLibrary(library: ProhibitedLibrary, query: string, ecosystem: string): boolean {
+  if (ecosystem !== 'all' && library.ecosystem !== ecosystem) return false;
+  const needle = query.trim().toLowerCase();
+  return needle === '' || library.name.toLowerCase().includes(needle);
 }
 
 function groupByComponent(windows: SupportWindow[]): [string, SupportWindow[]][] {
@@ -82,6 +107,8 @@ function LibraryRow({ library, onRemove }: LibraryRowProps): JSX.Element {
 export default function ComplianceRules(): JSX.Element {
   const catalog = usePolicyCatalog();
   const isAdmin = usePermission(Action.ADMIN_USERS);
+  const { state, setState } = useUrlState(urlSchema);
+  const [query, setQuery] = useDebouncedField(state.q, (q) => setState({ q }, { replace: true }));
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ProhibitedLibrary | null>(null);
 
@@ -96,6 +123,13 @@ export default function ComplianceRules(): JSX.Element {
 
   const { prohibited, windows, window_components: freshness } = catalog.data;
   const freshnessByComponent = new Map(freshness.map((f) => [f.component, f]));
+  const ecosystems = [...new Set(prohibited.map((l) => l.ecosystem))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const libraries = prohibited.filter((l) => matchesLibrary(l, state.q, state.ecosystem));
+  const now = new Date();
+  const visibleWindows = state.older ? windows : windows.filter((w) => isCurrentLine(w, now));
+  const hiddenCount = windows.length - visibleWindows.length;
 
   return (
     <div className="space-y-6">
@@ -107,6 +141,27 @@ export default function ComplianceRules(): JSX.Element {
               Add library
             </Button>
           </Can>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label="Search libraries"
+            placeholder="Search libraries"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="max-w-xs"
+          />
+          <NativeSelect
+            aria-label="Filter by ecosystem"
+            value={state.ecosystem}
+            onChange={(e) => setState({ ecosystem: e.target.value })}
+          >
+            <option value="all">All ecosystems</option>
+            {ecosystems.map((ecosystem) => (
+              <option key={ecosystem} value={ecosystem}>
+                {ecosystem}
+              </option>
+            ))}
+          </NativeSelect>
         </div>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
@@ -124,13 +179,13 @@ export default function ComplianceRules(): JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {prohibited.map((library) => (
+              {libraries.map((library) => (
                 <LibraryRow key={library.id} library={library} onRemove={setRemoving} />
               ))}
-              {prohibited.length === 0 && (
+              {libraries.length === 0 && (
                 <tr>
                   <td colSpan={isAdmin ? 7 : 6} className="px-3 py-6 text-center text-muted-foreground">
-                    No prohibited libraries
+                    {prohibited.length === 0 ? 'No prohibited libraries' : 'No libraries match'}
                   </td>
                 </tr>
               )}
@@ -140,8 +195,18 @@ export default function ComplianceRules(): JSX.Element {
       </section>
 
       <section className="space-y-2">
-        <h2 className="text-lg font-medium">Support windows</h2>
-        {groupByComponent(windows).map(([component, rows]) => (
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-medium">Support windows</h2>
+          {(hiddenCount > 0 || state.older) && (
+            <Button variant="outline" size="sm" onClick={() => setState({ older: !state.older })}>
+              {state.older ? 'Hide older lines' : `Show ${hiddenCount} older lines`}
+            </Button>
+          )}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Supported lines, lines that ended in the last year and lines a project still runs.
+        </p>
+        {groupByComponent(visibleWindows).map(([component, rows]) => (
           <div key={component} className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
               <WindowCaption
@@ -153,6 +218,7 @@ export default function ComplianceRules(): JSX.Element {
                   <HeaderCell>Line</HeaderCell>
                   <HeaderCell>End of support</HeaderCell>
                   <HeaderCell>Source</HeaderCell>
+                  <HeaderCell>In use</HeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -163,6 +229,7 @@ export default function ComplianceRules(): JSX.Element {
                       {row.end_of_support ? formatDate(row.end_of_support) : 'still supported'}
                     </td>
                     <td className="px-3 py-2">{row.source}</td>
+                    <td className="px-3 py-2">{row.in_use ? 'yes' : ''}</td>
                   </tr>
                 ))}
               </tbody>

@@ -231,13 +231,17 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 - `by_role` and `by_fa` count attendances (one per person per event); `total_attendees` counts distinct people
 - Event URL: `https://hub.vizzuality.com/events/{event_id}`
 
-### SBOM (3 tools)
+### SBOM (7 read tools + 4 write tools)
 
 | Tool | Use for | Key params |
 |------|---------|------------|
 | `sbom_search` | Which projects ship a package (optionally in a version range) | `package`, `include_history`, `include_staging` |
 | `sbom_get_project` | A project's current SBOMs with package lists | `project_id`, `component`, `page`, `page_size` (default 100, max 200) |
 | `sbom_get_history` | A project's SBOM history, newest first | `project_id`, `limit` (default 20, max 200) |
+| `sbom_list_candidates` | Prohibited-library candidates from the daily scan | `status` (pending default, approved, dismissed, all) |
+| `sbom_get_rules` | Prohibited libraries and runtime/OS support windows | `query`, `ecosystem`, `include_older` |
+| `sbom_list_findings` | Live projects breaking a policy rule, with deadlines | `status`, `rule`, `project_id`, `limit` |
+| `sbom_get_rules_history` | Change log of the rules | `kind`, `origin` (people/refresh), `query`, `page`, `page_size` |
 
 **Returns:** `sbom_search` → `{items, total, truncated}`; each item has project_id, project_name, component, environment, environment_kind, package, version, type, purl, commit_sha, image, digest, received_at, is_current, source (`image` or `platform`), version_known, url. `sbom_get_project` → `{project_id, url, documents, platform_services}`; each document (one deployed component) has environment, environment_kind, image, digest, commit_sha, ref, generator, received_at, component_count, counts_by_type, licenses, is_current and `components` = `{items, total, page, page_size}` (name, version, type, purl, licenses); `platform_services` = manually declared services (id, name, version, provider, notes) that no SBOM covers. `sbom_get_history` → same documents without `components`.
 
@@ -250,6 +254,10 @@ Write tools (queued for human approval, like ISO/Playbook; gated `portfolio:mana
 - If `truncated` is true the hit list is incomplete (`total` is the real count); narrow the query before drawing conclusions
 - Unknown or invalid `project_id` returns empty `documents` and `platform_services` lists, not an error
 - Project SBOM URL: `https://hub.vizzuality.com/projects/{project_id}/sbom`
+- Policy POL09 flows candidates → rules → findings. Candidates become rules only when approved; findings are live projects breaking a rule (`source` `deployed` = production SBOM, `repository` = GitHub repo only). `sbom_get_rules` hides support lines that ended over a year ago and no project runs (`older_lines_hidden`); pass `include_older=true` for them
+- Approve a candidate only if all four hold: unacceptable in any project and any use; a real risk (security deprecation, broken algorithms, unpatched vulnerabilities, or abandoned and critical); a clear replacement; projects can act on it (not only transitive). Otherwise dismiss with a short note
+- Write tools (queued for human approval; admin only): `sbom_approve_candidate(candidate_id, replacement, note?)`, `sbom_dismiss_candidate(candidate_id, note)`, `sbom_add_prohibited(ecosystem, name, replacement, reason)`, `sbom_remove_prohibited(library_id, reason)`
+- Policy reads carry no people's names; history items say `origin` (people or the automatic refresh) instead
 
 ### Playbook (3 tools)
 

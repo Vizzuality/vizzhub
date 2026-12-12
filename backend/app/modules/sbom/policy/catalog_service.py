@@ -1,15 +1,17 @@
 """Catalog writes (candidates, prohibited libraries, support windows) and their change log."""
 
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.models.user import UserDB
 from app.core.sql_helpers import user_display_name_expr
+from app.modules.sbom.models.policy import SbomPolicyFindingDB
 from app.modules.sbom.models.policy_catalog import (
     SbomPolicyCandidateDB,
     SbomPolicyCatalogChangeDB,
@@ -17,10 +19,13 @@ from app.modules.sbom.models.policy_catalog import (
     SbomPolicySupportWindowDB,
 )
 from app.modules.sbom.policy.endoflife import ENDOFLIFE_PRODUCTS
-from app.modules.sbom.policy.rules import is_valid_line, line_key
+from app.modules.sbom.policy.evaluate import RULE_BASE_SYSTEM, RULE_RUNTIME
+from app.modules.sbom.policy.rules import is_valid_line, line_key, release_line
+from app.modules.sbom.policy.status import STATUS_RESOLVED
 from app.modules.sbom.policy.window_refresh import windows_refreshed_by_component
 from app.modules.sbom.schemas import (
     CatalogChange,
+    CatalogHistoryPage,
     PolicyCandidate,
     PolicyCatalog,
     ProhibitedLibrary,
@@ -79,6 +84,34 @@ async def _active_library(
     )
 
 
+# Lines that ended within this window stay in the default view: projects migrate off them next.
+RECENT_END = timedelta(days=365)
+
+
+def is_current_line(window: SupportWindow, today: date) -> bool:
+    """Supported, ended within the last year, or still run by a project (the Rules default view)."""
+    if window.in_use or window.end_of_support is None:
+        return True
+    return window.end_of_support >= today - RECENT_END
+
+
+async def _lines_in_use(db: AsyncSession) -> set[tuple[str, str]]:
+    """Runtime and base-system lines that unresolved findings still cite."""
+    rows = await db.execute(
+        select(SbomPolicyFindingDB.subject, SbomPolicyFindingDB.detected_version).where(
+            SbomPolicyFindingDB.rule.in_((RULE_RUNTIME, RULE_BASE_SYSTEM)),
+            SbomPolicyFindingDB.status != STATUS_RESOLVED,
+            SbomPolicyFindingDB.detected_version.is_not(None),
+        )
+    )
+    in_use: set[tuple[str, str]] = set()
+    for component, version in rows.tuples().all():
+        line = release_line(component, version)
+        if line is not None:
+            in_use.add((component, line))
+    return in_use
+
+
 async def get_catalog(db: AsyncSession, now: datetime) -> PolicyCatalog:
     adder = aliased(UserDB)
     rows = (
@@ -115,11 +148,16 @@ async def get_catalog(db: AsyncSession, now: datetime) -> PolicyCatalog:
         for component, at in sorted((await windows_refreshed_by_component(db)).items())
     ]
     dates = [f.refreshed_at for f in freshness]
+    in_use = await _lines_in_use(db)
     return PolicyCatalog(
         prohibited=prohibited,
         windows=[
             SupportWindow(
-                component=w.component, line=w.line, end_of_support=w.end_of_support, source=w.source
+                component=w.component,
+                line=w.line,
+                end_of_support=w.end_of_support,
+                source=w.source,
+                in_use=(w.component, w.line) in in_use,
             )
             for w in windows
         ],
@@ -159,26 +197,62 @@ async def list_candidates(db: AsyncSession, status: str) -> list[PolicyCandidate
     ]
 
 
-async def list_history(db: AsyncSession, limit: int) -> list[CatalogChange]:
-    actor = aliased(UserDB)
+HISTORY_KINDS: dict[str, tuple[str, ...]] = {
+    "libraries": ("library_added", "library_removed"),
+    "candidates": ("candidate_dismissed",),
+    "windows": ("window_added", "window_changed", "window_manual"),
+}
+HistoryKind = Literal["libraries", "candidates", "windows"]
+HistoryOrigin = Literal["people", "refresh"]
+
+
+async def list_history(
+    db: AsyncSession,
+    limit: int,
+    offset: int = 0,
+    kind: HistoryKind | None = None,
+    origin: HistoryOrigin | None = None,
+    q: str | None = None,
+) -> CatalogHistoryPage:
+    filters = []
+    if kind is not None:
+        filters.append(SbomPolicyCatalogChangeDB.action.in_(HISTORY_KINDS[kind]))
+    if origin is not None:
+        # The daily refresh writes without an actor; every human change carries one.
+        actor = SbomPolicyCatalogChangeDB.actor_id
+        filters.append(actor.is_not(None) if origin == "people" else actor.is_(None))
+    if q and q.strip():
+        filters.append(SbomPolicyCatalogChangeDB.subject.icontains(q.strip(), autoescape=True))
+    total = (
+        await db.execute(
+            select(func.count()).select_from(SbomPolicyCatalogChangeDB).where(*filters)
+        )
+    ).scalar_one()
+    actor_user = aliased(UserDB)
     rows = (
         await db.execute(
-            select(SbomPolicyCatalogChangeDB, user_display_name_expr(actor))
-            .outerjoin(actor, actor.id == SbomPolicyCatalogChangeDB.actor_id)
-            .order_by(SbomPolicyCatalogChangeDB.at.desc())
+            select(SbomPolicyCatalogChangeDB, user_display_name_expr(actor_user))
+            .outerjoin(actor_user, actor_user.id == SbomPolicyCatalogChangeDB.actor_id)
+            .where(*filters)
+            .order_by(SbomPolicyCatalogChangeDB.at.desc(), SbomPolicyCatalogChangeDB.id)
             .limit(limit)
+            .offset(offset)
         )
     ).all()
-    return [
-        CatalogChange(
-            at=c.at,
-            actor_name=actor_name if c.actor_id else None,
-            action=c.action,
-            subject=c.subject,
-            detail=c.detail,
-        )
-        for c, actor_name in rows
-    ]
+    return CatalogHistoryPage(
+        items=[
+            CatalogChange(
+                at=c.at,
+                actor_name=actor_name if c.actor_id else None,
+                origin="people" if c.actor_id else "refresh",
+                action=c.action,
+                subject=c.subject,
+                detail=c.detail,
+            )
+            for c, actor_name in rows
+        ],
+        total=total,
+    )
 
 
 async def _pending_candidate(db: AsyncSession, candidate_id: UUID) -> SbomPolicyCandidateDB:

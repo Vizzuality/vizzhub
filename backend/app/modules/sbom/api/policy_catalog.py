@@ -13,7 +13,7 @@ from app.modules.sbom.policy import catalog_service
 from app.modules.sbom.schemas import (
     CandidateApproval,
     CandidateDismissal,
-    CatalogChange,
+    CatalogHistoryPage,
     PolicyCandidate,
     PolicyCatalog,
     ProhibitedLibraryCreate,
@@ -55,9 +55,15 @@ async def list_candidates(
 
 @router.get("/policy/catalog/history", responses={400: _ERR_400, 403: _ERR_403})
 async def catalog_history(
-    db: DBSession, _user: ViewUser, limit: Annotated[int, Query(ge=1, le=1000)] = 200
-) -> list[CatalogChange]:
-    return await catalog_service.list_history(db, limit)
+    db: DBSession,
+    _user: ViewUser,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    kind: catalog_service.HistoryKind | None = None,
+    origin: catalog_service.HistoryOrigin | None = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> CatalogHistoryPage:
+    return await catalog_service.list_history(db, limit, offset, kind, origin, q)
 
 
 @router.post(

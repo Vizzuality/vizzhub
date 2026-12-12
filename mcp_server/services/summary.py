@@ -24,6 +24,7 @@ from app.modules.iso_docs.models.node import IsoDocNodeDB
 from app.modules.iso_docs.models.page_version import IsoDocVersionDB
 from app.modules.playbook.models.node import PlaybookNodeDB
 from app.modules.playbook.models.page_version import PlaybookPageVersionDB
+from app.modules.sbom.public import SbomPolicyCandidateDB, SbomPolicyProhibitedLibraryDB
 from mcp_server.handlers._shared import get_node_title
 
 _iso_versions = ContentVersionService(
@@ -582,6 +583,69 @@ async def _accrual_unlink_project(
 # Dispatch table
 # ---------------------------------------------------------------------------
 
+
+# ---------------------------------------------------------------------------
+# SBOM policy catalog
+# ---------------------------------------------------------------------------
+
+
+async def _sbom_candidate_label(session: AsyncSession, target: str | None) -> str:
+    try:
+        candidate = await session.get(SbomPolicyCandidateDB, UUID(target or ""))
+    except ValueError:
+        candidate = None
+    if candidate is None:
+        return f"unknown candidate {target}"
+    projects = len(candidate.projects or [])
+    used = f", used by {projects} project(s)" if projects else ""
+    return f"{candidate.ecosystem}:{candidate.display_name} ({candidate.status}{used})"
+
+
+async def _sbom_approve_candidate(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    label = await _sbom_candidate_label(session, target)
+    summary = (
+        f"Prohibit **{label}** in every project → replacement: "
+        f"{payload.get('replacement', '?')}"
+    )
+    if payload.get("note"):
+        summary += f"\nReason: {payload['note']}"
+    return summary
+
+
+async def _sbom_dismiss_candidate(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    label = await _sbom_candidate_label(session, target)
+    return f"Dismiss candidate **{label}**\nNote: {payload.get('note', '')}"
+
+
+async def _sbom_add_prohibited(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    return (
+        f"Prohibit **{payload.get('ecosystem', '?')}:{payload.get('name', '?')}** in every "
+        f"project → replacement: {payload.get('replacement', '?')}\n"
+        f"Reason: {payload.get('reason', '')}"
+    )
+
+
+async def _sbom_remove_prohibited(
+    session: AsyncSession, target: str | None, payload: dict,
+) -> str:
+    try:
+        library = await session.get(SbomPolicyProhibitedLibraryDB, UUID(target or ""))
+    except ValueError:
+        library = None
+    label = (
+        f"{library.ecosystem}:{library.display_name}"
+        if library is not None
+        else f"unknown library {target}"
+    )
+    return f"Remove **{label}** from the prohibited libraries\nReason: {payload.get('reason', '')}"
+
+
 _GENERATORS: dict[tuple[str, str], Generator] = {
     ("iso_docs", "create_page"): _iso_create_page,
     ("iso_docs", "update_page_content"): _iso_update_page_content,
@@ -600,6 +664,10 @@ _GENERATORS: dict[tuple[str, str], Generator] = {
     ("portfolio", "rename_program"): _portfolio_rename_program,
     ("portfolio", "update_profile"): _portfolio_update_profile,
     ("portfolio", "set_tags"): _portfolio_set_tags,
+    ("sbom", "approve_candidate"): _sbom_approve_candidate,
+    ("sbom", "dismiss_candidate"): _sbom_dismiss_candidate,
+    ("sbom", "add_prohibited"): _sbom_add_prohibited,
+    ("sbom", "remove_prohibited"): _sbom_remove_prohibited,
     ("capacity", "set_allocation"): _capacity_set_allocation,
     ("capacity", "clear_assignment"): _capacity_clear_assignment,
     ("accrual", "move_line"): _accrual_move_line,
