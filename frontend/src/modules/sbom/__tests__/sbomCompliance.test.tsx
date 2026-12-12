@@ -355,8 +355,10 @@ describe('Compliance tab', () => {
     expect(within(python).queryByText('2.7')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Show 1 older lines' }));
-    expect(within(screen.getByRole('table', { name: /python/ })).getByText('2.7')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hide older lines' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Hide older lines' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(screen.getByRole('table', { name: /python/ })).getByText('2.7')).toBeInTheDocument(),
+    );
   });
 
   it('rules filter prohibited libraries by name and ecosystem', async () => {
