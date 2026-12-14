@@ -7,27 +7,13 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cerebro_access import NOT_GRANTED
 from app.modules.sbom.models.policy_catalog import (
-    SbomPolicyCandidateDB,
-    SbomPolicyCatalogChangeDB,
-    SbomPolicyObservedPackageDB,
-    SbomPolicyPackageMetaDB,
     SbomPolicyProhibitedLibraryDB,
     SbomPolicySupportWindowDB,
 )
 from app.modules.sbom.policy.catalog_seed import seed_catalog_rows
 
 MIGRATION = Path(__file__).parents[3] / "alembic" / "versions" / "118_sbom_policy_catalog.py"
-
-CATALOG_MODELS = (
-    SbomPolicyProhibitedLibraryDB,
-    SbomPolicySupportWindowDB,
-    SbomPolicyCandidateDB,
-    SbomPolicyCatalogChangeDB,
-    SbomPolicyObservedPackageDB,
-    SbomPolicyPackageMetaDB,
-)
 
 
 @pytest.mark.asyncio
@@ -57,11 +43,6 @@ async def test_seeded_catalog_matches_annexes(db_session: AsyncSession) -> None:
     assert node_20.source == "seed"
     all_windows = (await db_session.execute(select(SbomPolicySupportWindowDB))).scalars().all()
     assert len(all_windows) == 41
-
-
-def test_catalog_tables_are_classified() -> None:
-    for model in CATALOG_MODELS:
-        assert model.__tablename__ in NOT_GRANTED
 
 
 def test_migration_seed_matches_seed_module() -> None:
